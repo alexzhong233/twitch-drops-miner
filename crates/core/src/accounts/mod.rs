@@ -14,7 +14,7 @@ use crate::{
     app::{Application, CommandRequest, Notification},
     config::Settings,
     dto::MiningState,
-    notifications::Telegram,
+    notifications::{Telegram, Webhook},
     random_hex,
     runtime::Runtime,
     store::DataDirectory,
@@ -101,6 +101,7 @@ pub struct AccountManager {
     pub shutdown: CancellationToken,
     pub notifications: broadcast::Sender<Notification>,
     pub(crate) telegram: Arc<Telegram>,
+    pub(crate) webhook: Arc<Webhook>,
     pub(crate) network: Arc<crate::twitch::shared::SharedNetwork>,
     entries: RwLock<BTreeMap<String, Entry>>,
     failures: RwLock<std::collections::HashSet<String>>,
@@ -131,10 +132,12 @@ impl AccountManager {
         };
         let connection = Connection::load(&data.path, &settings)?;
         let telegram = Arc::new(Telegram::open(&data.path)?);
+        let webhook = Arc::new(Webhook::open(&data.path)?);
         let (primary, commands) = Application::with_account_settings(
             data.clone(),
             PRIMARY.into(),
             telegram.clone(),
+            webhook.clone(),
             Some(&connection),
             settings,
         )?;
@@ -165,6 +168,7 @@ impl AccountManager {
                     data,
                     account.id.clone(),
                     telegram.clone(),
+                    webhook.clone(),
                     Some(&connection),
                 )
             })();
@@ -199,6 +203,7 @@ impl AccountManager {
             network,
             notifications: broadcast::channel(64).0,
             telegram,
+            webhook,
             entries: RwLock::new(entries),
             failures: RwLock::new(failures),
             registry: Mutex::new(registry),
@@ -422,7 +427,10 @@ impl AccountManager {
                 connected: snapshot.login.user_id.is_some(),
                 unassigned: account.unassigned,
                 unavailable: app.shutdown.is_cancelled(),
-                paused: snapshot.settings.values.mining_paused,
+                paused: snapshot
+                    .settings
+                    .values
+                    .effective_paused(chrono::Utc::now()),
                 mining: snapshot.mining.state,
                 game: snapshot.current_drop.as_ref().map(|d| d.game_name.clone()),
                 reward: snapshot.current_drop.as_ref().map(|d| d.drop_name.clone()),

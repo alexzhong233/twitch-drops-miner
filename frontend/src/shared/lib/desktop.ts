@@ -36,12 +36,15 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
     '/api/settings': 'settings',
     '/api/telegram': 'telegram',
     '/api/telegram/bot': 'telegram_bot',
+    '/api/webhook': 'webhook',
     '/api/history/stats': 'history_stats',
   };
   const writes: Record<string, string> = {
     '/api/settings': 'save_settings',
     '/api/telegram': 'save_telegram',
     '/api/telegram/test': 'test_telegram',
+    '/api/webhook': 'save_webhook',
+    '/api/webhook/test': 'test_webhook',
     '/api/channels/select': 'select_channel',
     '/api/games': 'games',
     '/api/channels/search': 'search_channels',
@@ -73,6 +76,7 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
     ...([
       'save_settings',
       'save_telegram',
+      'save_webhook',
       'select_channel',
       'games',
       'search_channels',

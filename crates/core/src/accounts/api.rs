@@ -263,6 +263,7 @@ impl AccountManager {
                     data,
                     id.clone(),
                     self.telegram.clone(),
+                    self.webhook.clone(),
                     Some(&connection),
                 )
                 .map_err(|_| Error::Storage)?;

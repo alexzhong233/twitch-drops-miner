@@ -275,6 +275,7 @@ pub(super) async fn authenticate(
     confirmed: &Notify,
 ) -> Result<(TwitchClient, Session), TwitchError> {
     let mut storage = Restarts::default();
+    let mut network = Restarts::default();
     loop {
         let mut session_changed = app.session_changed.subscribe();
         let attempt = async {
@@ -332,6 +333,7 @@ pub(super) async fn authenticate(
             Ok(result) => return Ok(result),
             Err(TwitchError::Cancelled) => return Err(TwitchError::Cancelled),
             Err(TwitchError::Unauthorized) => {
+                network.reset();
                 remove_session(app).await?;
                 reset_session(app).await;
                 RESTART_DELAY
@@ -351,7 +353,7 @@ pub(super) async fn authenticate(
                 if error == TwitchError::Storage {
                     storage.delay(Duration::ZERO)
                 } else {
-                    RESTART_DELAY
+                    network.delay(Duration::ZERO).min(Duration::from_secs(120))
                 }
             }
         };

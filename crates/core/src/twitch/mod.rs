@@ -8,6 +8,7 @@ pub mod operations;
 pub(crate) mod playback;
 mod profile;
 pub mod pubsub;
+pub mod rewards;
 pub(crate) mod shared;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -631,6 +632,29 @@ impl TwitchClient {
                 .await?;
         }
         Err(TwitchError::GraphQl)
+    }
+
+    pub(crate) async fn gql_optional(
+        &self,
+        operation: Value,
+        timeout: Duration,
+    ) -> Result<Option<Value>, TwitchError> {
+        let name = operation["operationName"]
+            .as_str()
+            .unwrap_or("optional")
+            .to_owned();
+        match tokio::time::timeout(timeout, self.gql(operation)).await {
+            Ok(Ok(value)) => Ok(Some(value)),
+            Ok(Err(error @ (TwitchError::Unauthorized | TwitchError::Cancelled))) => Err(error),
+            _ if self.http.cancel.is_cancelled() => Err(TwitchError::Cancelled),
+            _ => {
+                tracing::warn!(
+                    operation = %name,
+                    "Optional Twitch GraphQL query failed; continuing without it"
+                );
+                Ok(None)
+            }
+        }
     }
 }
 

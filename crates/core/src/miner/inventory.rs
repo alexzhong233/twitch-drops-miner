@@ -66,7 +66,7 @@ impl Mining {
     }
 
     pub(super) async fn idle_status(&self, settings: &Settings) {
-        if settings.mining_paused {
+        if settings.effective_paused(Utc::now()) {
             self.app.status(message("status.paused", &[])).await;
             return;
         }
@@ -101,6 +101,7 @@ impl Mining {
         refresh: Option<(u64, Option<String>)>,
     ) -> Result<(), TwitchError> {
         let now = Utc::now();
+        let paused = settings.effective_paused(now);
         let live: Vec<_> = self
             .campaigns
             .iter()
@@ -129,15 +130,10 @@ impl Mining {
                     .is_some_and(|manual| manual.channel == channel.identity.id)
                     || mineable.iter().any(|c| c.matches_channel(channel))
             })
-            .map(|c| {
-                c.view(
-                    self.watching.filter(|_| !settings.mining_paused),
-                    &self.campaigns,
-                )
-            })
+            .map(|c| c.view(self.watching.filter(|_| !paused), &self.campaigns))
             .collect();
         let wanted = wanted_items(&self.campaigns, settings, now);
-        let paused_progress = if settings.mining_paused {
+        let paused_progress = if paused {
             self.app.snapshot.read().await.current_drop.clone()
         } else {
             None
@@ -198,7 +194,7 @@ impl Mining {
             });
         use crate::dto::{MiningState, MiningStatus};
         let mining = MiningStatus {
-            state: if settings.mining_paused {
+            state: if paused {
                 MiningState::Paused
             } else if self.manual.is_some() {
                 if self.watching.is_some() {
@@ -234,12 +230,14 @@ impl Mining {
             } else {
                 MiningState::NoRewards
             },
-            channel_id: self.watching.filter(|_| !settings.mining_paused),
+            channel_id: self.watching.filter(|_| !paused),
             campaign_id: active.map(|(campaign, _)| campaign.id.clone()),
             drop_id: active.map(|(_, drop)| drop.id.clone()),
             priority: active
                 .map(|(campaign, _)| campaign.priority_context(settings, now))
                 .unwrap_or_default(),
+            pause_reason: settings.pause_reason(now),
+            paused_until: settings.mining_paused_until.filter(|until| now < *until),
         };
         let mut manual = self
             .manual

@@ -335,6 +335,7 @@ pub struct Channel {
     pub viewers: Option<u64>,
     pub drops_enabled: bool,
     pub acl_based: bool,
+    pub followed: bool,
     pub beacon_url: Option<url::Url>,
 }
 
@@ -348,6 +349,7 @@ impl Channel {
             viewers: None,
             drops_enabled: false,
             acl_based,
+            followed: false,
             beacon_url: None,
         }
     }
@@ -374,6 +376,7 @@ impl Channel {
             online: self.online(),
             drops_enabled: self.drops_enabled,
             acl_based: self.acl_based,
+            followed: self.followed,
             watching: watching == Some(self.identity.id),
         }
     }
@@ -389,6 +392,7 @@ pub struct Campaign {
     pub starts_at: DateTime<Utc>,
     pub ends_at: DateTime<Utc>,
     pub valid: bool,
+    pub is_open_reward: bool,
     pub allowed_channels: Vec<ChannelIdentity>,
     pub drops: Vec<Drop>,
 }
@@ -437,6 +441,7 @@ impl Campaign {
             starts_at: timestamp(value, "startAt")?,
             ends_at: timestamp(value, "endAt")?,
             valid: value["status"].as_str() != Some("EXPIRED"),
+            is_open_reward: false,
             allowed_channels,
             drops,
         })
@@ -613,7 +618,7 @@ impl Campaign {
 
     pub fn matches_channel(&self, channel: &Channel) -> bool {
         channel.online()
-            && (self.game.special() || channel.drops_enabled)
+            && (self.game.special() || self.is_open_reward || channel.drops_enabled)
             && self.channel_eligible(channel, false)
     }
 
@@ -809,6 +814,7 @@ impl Campaign {
                     name: channel.name.clone(),
                 })
                 .collect(),
+            is_open_reward: self.is_open_reward,
             id: self.id.clone(),
             name: self.name.clone(),
             game_name: self.game.name.clone(),
@@ -1163,6 +1169,7 @@ mod tests {
             viewers: None,
             drops_enabled: true,
             acl_based: false,
+            followed: false,
             beacon_url: None,
         }
     }

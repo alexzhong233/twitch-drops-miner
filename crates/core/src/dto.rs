@@ -80,6 +80,8 @@ pub struct CampaignView {
     pub priority: PriorityContext,
     #[serde(default)]
     pub allowed_channels: Vec<AllowedChannel>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_open_reward: bool,
     pub id: String,
     pub name: String,
     pub game_name: String,
@@ -117,6 +119,8 @@ pub struct ChannelView {
     pub online: bool,
     pub drops_enabled: bool,
     pub acl_based: bool,
+    #[serde(default)]
+    pub followed: bool,
     pub watching: bool,
 }
 
@@ -374,6 +378,14 @@ pub enum MiningState {
     ManualWatching,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PauseReason {
+    Manual,
+    Timed,
+    Schedule,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct MiningStatus {
     pub state: MiningState,
@@ -381,4 +393,8 @@ pub struct MiningStatus {
     pub campaign_id: Option<String>,
     pub drop_id: Option<String>,
     pub priority: PriorityContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_reason: Option<PauseReason>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paused_until: Option<DateTime<Utc>>,
 }

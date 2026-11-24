@@ -1,6 +1,7 @@
 import { pageScrollElement } from '../../shared/ui/pageScroll';
 import { Link } from '../../app/accountNavigation';
 import Telegram from './Telegram';
+import Webhook from './Webhook';
 import { DesktopUpdates } from './DesktopUpdates';
 import UpdateCheck from './UpdateCheck';
 import { isDesktop } from '../../shared/lib/platform';
@@ -22,7 +23,7 @@ import {
 import type { AuthStatus, ReleaseInfo } from '../../shared/lib/types';
 import { request, safeUrl } from '../../shared/lib/api';
 import { useMiner } from '../../app/MinerProvider';
-import { useT } from '../../shared/lib/i18n';
+import { useLocale, useT } from '../../shared/lib/i18n';
 import Accounts from '../account/Accounts';
 import Connection from './Connection';
 import { useAccounts } from '../../app/accounts';
@@ -233,6 +234,7 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
   const { data, connected, autosave, request: scopedRequest } = useMiner();
   const accounts = useAccounts();
   const t = useT();
+  const { locale, setLocale } = useLocale();
   const location = useLocation();
   const navigate = useNavigate();
   const [compact, setCompact] = useState(() => window.matchMedia('(max-width: 1023px)').matches);
@@ -348,9 +350,27 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
           disabled={dirty || !accounts.connected}
         />
       )}
-      {section === 'notifications' && <Telegram connected={accounts.connected} />}
+      {section === 'notifications' && (
+        <div className="grid min-w-0 gap-8">
+          <Telegram connected={accounts.connected} />
+          <Webhook connected={accounts.connected} />
+        </div>
+      )}
       <Section hidden={section !== 'maintenance'} id="maintenance">
         {isDesktop() ? <DesktopUpdates /> : <ReleaseNotice disabled={!accounts.connected} />}
+        <div className="max-w-xs">
+          <Field label={t('language')}>
+            <select
+              className="field"
+              aria-label={t('language')}
+              value={locale}
+              onChange={(event) => setLocale(event.target.value as 'en' | 'zh-CN')}
+            >
+              <option value="en">{t('language_en')}</option>
+              <option value="zh-CN">{t('language_zh_cn')}</option>
+            </select>
+          </Field>
+        </div>
         <div className="flex flex-wrap gap-2">
           <Button
             disabled={!connected || command.busy || !data}
@@ -402,7 +422,7 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
           </p>
           <a
             className="text-link inline-block"
-            href="https://github.com/ohne-b/twitch-drops-miner"
+            href="https://github.com/alexzhong233/twitch-drops-miner"
             target="_blank"
             rel="noreferrer"
           >

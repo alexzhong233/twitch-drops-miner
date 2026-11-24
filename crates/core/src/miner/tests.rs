@@ -45,6 +45,7 @@ async fn miner(server: &MockServer) -> (tempfile::TempDir, Mining, watch::Sender
         viewers: Some(100),
         drops_enabled: true,
         acl_based: false,
+        followed: false,
         beacon_url: None,
     }];
     mining.channels_loaded = true;
@@ -5541,4 +5542,155 @@ fn restart_delay_grows_for_quick_failures_and_resets_after_a_stable_generation()
     assert_eq!(restarts.delay(quick).as_secs(), 10);
     restarts.reset();
     assert_eq!(restarts.delay(quick).as_secs(), 5);
+}
+
+#[tokio::test]
+async fn timed_pause_halts_watching_until_expiry_while_claiming_remains_active() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let mut claimable = miner.campaigns[0].drops[0].clone();
+    claimable.id = "claimable-drop".into();
+    claimable.claim_id = Some("claim-instance".into());
+    claimable.confirmed_minutes = claimable.required_minutes;
+    miner.campaigns[0].drops.push(claimable);
+
+    let future = Utc::now() + chrono::Duration::minutes(10);
+    let paused_settings = Settings {
+        games_to_watch: vec!["Rust".into()],
+        mining_paused_until: Some(future),
+        auto_claim_drops: true,
+        ..Settings::default()
+    };
+    *miner.app.settings.write().await = paused_settings.clone();
+    miner.reselect(&paused_settings).await;
+    assert!(miner.paused);
+    assert!(miner.watch_channel(&paused_settings).is_none());
+    miner.publish(&paused_settings).await.unwrap();
+    let snap = miner.app.snapshot.read().await.clone();
+    assert_eq!(snap.mining.state, crate::dto::MiningState::Paused);
+    assert_eq!(
+        snap.mining.pause_reason,
+        Some(crate::dto::PauseReason::Timed)
+    );
+    assert_eq!(snap.mining.paused_until, Some(future));
+
+    gql_mock(
+        &server,
+        |_| json!({"data":{"claimDropRewards":{"status":"ELIGIBLE_FOR_ALL"}}}),
+    )
+    .await;
+    miner.schedule(&paused_settings).await;
+    assert!(
+        miner.busy.contains(&JobKind::Claim),
+        "auto_claim_drops must stay active during timed pause"
+    );
+    finish_job(&mut miner, &pool).await;
+
+    let expired_settings = Settings {
+        games_to_watch: vec!["Rust".into()],
+        mining_paused_until: Some(Utc::now() - chrono::Duration::seconds(5)),
+        ..Settings::default()
+    };
+    miner.reselect(&expired_settings).await;
+    assert!(!miner.paused);
+    assert_eq!(miner.watching, Some(10));
+    miner.publish(&expired_settings).await.unwrap();
+    let snap = miner.app.snapshot.read().await.clone();
+    assert!(snap.mining.pause_reason.is_none());
+    assert!(snap.mining.paused_until.is_none());
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn playback_failures_back_off_exponentially_up_to_120s_and_reset_on_success() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let settings = select(&mut miner).await;
+    let channel = &miner.channels[0];
+    let state = Playback::new(channel).unwrap();
+    miner.playback = Some(state.clone());
+
+    let mut delays = Vec::new();
+    for _ in 0..6 {
+        let before = Instant::now();
+        miner
+            .complete(
+                Job::Playback {
+                    state: Box::new(state.clone()),
+                    requested_at: before,
+                    cancel: CancellationToken::new(),
+                    result: Err(TwitchError::Network),
+                },
+                &pool,
+            )
+            .await
+            .unwrap();
+        let delay = miner.next_playback.saturating_duration_since(before);
+        delays.push(delay.as_secs());
+    }
+    assert_eq!(delays, [10, 20, 40, 80, 120, 120]);
+    miner
+        .complete(
+            Job::Playback {
+                state: Box::new(state),
+                requested_at: Instant::now(),
+                cancel: CancellationToken::new(),
+                result: Ok(()),
+            },
+            &pool,
+        )
+        .await
+        .unwrap();
+    assert_eq!(miner.playback_failures, 0);
+    drop(settings);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn skip_banned_channels_excludes_banned_stream_and_switches_away() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let mut backup = miner.channels[0].clone();
+    backup.identity = ChannelIdentity {
+        id: 20,
+        login: "backup".into(),
+        name: "Backup".into(),
+    };
+    backup.viewers = Some(50);
+    miner.channels.push(backup);
+    let settings = Settings {
+        games_to_watch: vec!["Rust".into()],
+        skip_banned_channels: true,
+        ..Settings::default()
+    };
+    *miner.app.settings.write().await = settings.clone();
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(10));
+
+    miner
+        .complete(
+            Job::BanCheck {
+                channel: 10,
+                result: Ok(Some(BanStatus::Permanent)),
+            },
+            &pool,
+        )
+        .await
+        .unwrap();
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(20));
+
+    miner
+        .complete(
+            Job::BanCheck {
+                channel: 20,
+                result: Ok(Some(BanStatus::Permanent)),
+            },
+            &pool,
+        )
+        .await
+        .unwrap();
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, None);
+    pool.close().await;
 }

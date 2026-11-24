@@ -25,6 +25,9 @@ use crate::{
 };
 
 mod control;
+pub mod webhook;
+
+pub use webhook::{Webhook, WebhookError, WebhookKind, WebhookUpdate, WebhookView};
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +140,7 @@ pub struct Claim {
     pub reward: String,
     pub image_url: String,
     pub epoch: u64,
+    pub webhook_epoch: u64,
 }
 
 impl Claim {
@@ -217,7 +221,7 @@ impl Config {
     }
 }
 
-fn preview_url(image: &str) -> Option<String> {
+pub(super) fn preview_url(image: &str) -> Option<String> {
     if image.len() > 2048 {
         return None;
     }
@@ -594,6 +598,56 @@ impl Application {
         }
         result.map_err(Into::into)
     }
+
+    pub async fn save_webhook(
+        self: &Arc<Self>,
+        update: WebhookUpdate,
+    ) -> Result<WebhookView, super::app::AppError> {
+        let permit = self
+            .webhook
+            .writes
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| WebhookError::Storage)?;
+        let app = self.clone();
+        self.global_writes()
+            .spawn(async move {
+                if app.process_cancel().is_cancelled() {
+                    return Err(super::app::AppError::ShuttingDown);
+                }
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    app.webhook.save(update)
+                })
+                .await
+                .map_err(|_| WebhookError::Storage)?
+                .map_err(Into::into)
+            })
+            .await
+            .map_err(|_| WebhookError::Storage)?
+    }
+
+    pub async fn test_webhook(&self) -> Result<(), super::app::AppError> {
+        let proxy = self.connection_proxy().await;
+        let result = self.webhook.send_test(&proxy, &self.process_cancel()).await;
+        if result.is_ok() {
+            report_webhook(self, result).await;
+        }
+        result.map_err(Into::into)
+    }
+}
+
+fn record_seen(seen: &mut VecDeque<(u64, String)>, account: u64, drop_id: &str) -> bool {
+    let key = (account, drop_id.to_owned());
+    if seen.contains(&key) {
+        return false;
+    }
+    seen.push_back(key);
+    if seen.len() > 1024 {
+        seen.pop_front();
+    }
+    true
 }
 
 pub async fn run(app: Arc<Application>, events: broadcast::Receiver<Notification>) {
@@ -601,7 +655,8 @@ pub async fn run(app: Arc<Application>, events: broadcast::Receiver<Notification
 }
 
 async fn run_claims(app: Arc<Application>, mut events: broadcast::Receiver<Notification>) {
-    let mut seen = VecDeque::new();
+    let mut telegram_seen = VecDeque::new();
+    let mut webhook_seen = VecDeque::new();
     let shutdown = app.process_cancel();
     loop {
         let event = tokio::select! { biased;
@@ -624,48 +679,72 @@ async fn run_claims(app: Arc<Application>, mut events: broadcast::Receiver<Notif
             app.clone()
         };
         if claim.cancel.is_cancelled()
-            || claim.epoch != app.telegram.epoch()
-            || !app.telegram.claim_enabled(claim.account)
             || owner.snapshot.read().await.login.user_id != Some(claim.account)
         {
             continue;
         }
-        let key = (claim.account, claim.drop_id.clone());
-        if seen.contains(&key) {
+        let tg_wanted = claim.epoch == app.telegram.epoch()
+            && app.telegram.claim_enabled(claim.account)
+            && record_seen(&mut telegram_seen, claim.account, &claim.drop_id);
+        let wh_wanted = claim.webhook_epoch == app.webhook.epoch()
+            && app.webhook.claim_enabled(claim.account)
+            && record_seen(&mut webhook_seen, claim.account, &claim.drop_id);
+        if !tg_wanted && !wh_wanted {
             continue;
         }
-        seen.push_back(key);
-        if seen.len() > 1024 {
-            seen.pop_front();
-        }
         let proxy = app.connection_proxy().await;
-        let mut text = claim.message();
-        if let Some(accounts) = app.accounts() {
+        let account_name = if let Some(accounts) = app.accounts() {
             let overview = accounts.overview().await;
-            if overview.accounts.len() > 1
-                && let Some(account) = overview
-                    .accounts
-                    .iter()
-                    .find(|a| a.user_id == Some(claim.account))
-            {
-                text = format!("{}\n{text}", html(&account.name));
-            }
-        }
-        let result = tokio::select! { biased;
-            _ = claim.cancel.cancelled() => Err(Error::Cancelled),
-            result = app
-            .telegram
-            .send(
-                claim.epoch,
-                &text,
-                &proxy,
-                &shutdown,
-                MessageKind::Claim,
-                Some(&claim.image_url),
-            )
-            => result,
+            (overview.accounts.len() > 1)
+                .then(|| {
+                    overview
+                        .accounts
+                        .iter()
+                        .find(|a| a.user_id == Some(claim.account))
+                        .map(|a| a.name.clone())
+                })
+                .flatten()
+        } else {
+            None
         };
-        report(&app, result).await;
+        let mut text = claim.message();
+        if let Some(name) = &account_name {
+            text = format!("{}\n{text}", html(name));
+        }
+        let tg_fut = async {
+            if !tg_wanted {
+                return None;
+            }
+            let res = tokio::select! { biased;
+                _ = claim.cancel.cancelled() => Err(Error::Cancelled),
+                result = app.telegram.send(
+                    claim.epoch,
+                    &text,
+                    &proxy,
+                    &shutdown,
+                    MessageKind::Claim,
+                    Some(&claim.image_url),
+                ) => result,
+            };
+            Some(res)
+        };
+        let wh_fut = async {
+            if !wh_wanted {
+                return None;
+            }
+            Some(
+                app.webhook
+                    .send_claim(&claim, account_name.as_deref(), &proxy, &shutdown)
+                    .await,
+            )
+        };
+        let (tg_res, wh_res) = tokio::join!(tg_fut, wh_fut);
+        if let Some(result) = tg_res {
+            report(&app, result).await;
+        }
+        if let Some(result) = wh_res {
+            report_webhook(&app, result).await;
+        }
     }
 }
 
@@ -683,6 +762,26 @@ async fn report(app: &Application, result: Result<(), Error>) {
         }
         Err(Error::Cancelled | Error::Disabled) => {}
         Err(_) if !app.telegram.failed.swap(true, Ordering::SeqCst) => {
+            app.record_activity(event).await;
+        }
+        Err(_) => {}
+    }
+}
+
+async fn report_webhook(app: &Application, result: Result<(), WebhookError>) {
+    let event = ActivityEvent::new(
+        "gui.backend.webhook_delivery_failed",
+        Category::Connection,
+        Severity::Warning,
+        &[("operation", "webhook")],
+    );
+    match result {
+        Ok(()) => {
+            app.recover_activity(&event).await;
+            app.webhook.failed.store(false, Ordering::SeqCst);
+        }
+        Err(WebhookError::Cancelled | WebhookError::Disabled) => {}
+        Err(_) if !app.webhook.failed.swap(true, Ordering::SeqCst) => {
             app.record_activity(event).await;
         }
         Err(_) => {}

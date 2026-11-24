@@ -40,6 +40,7 @@ export interface Campaign {
   saved_rank?: number | null;
   priority?: PriorityContext;
   allowed_channels?: { login: string; name: string }[];
+  is_open_reward?: boolean;
   id: string;
   name: string;
   game_name: string;
@@ -80,6 +81,7 @@ export interface Channel {
   online: boolean;
   drops_enabled: boolean;
   acl_based: boolean;
+  followed?: boolean;
   watching: boolean;
 }
 export interface Filters {
@@ -89,11 +91,21 @@ export interface Filters {
   show_benefit_emote: boolean;
   show_benefit_item: boolean;
 }
+export interface MiningHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
 export interface Settings {
   game_metadata: GameMetadata[];
   revision?: string;
   games_to_watch: string[];
   mining_paused: boolean;
+  mining_paused_until?: string | null;
+  mining_hours?: MiningHours;
+  prefer_followed_channels?: boolean;
+  skip_banned_channels?: boolean;
+  enable_open_reward_campaigns?: boolean;
   auto_claim_drops: boolean;
   show_progress_percentage: boolean;
   show_progress_time: boolean;
@@ -213,6 +225,8 @@ export interface Snapshot {
     campaign_id: string | null;
     drop_id: string | null;
     priority: PriorityContext;
+    pause_reason?: 'manual' | 'timed' | 'schedule';
+    paused_until?: string | null;
   };
   protocol: number;
   instance: string;

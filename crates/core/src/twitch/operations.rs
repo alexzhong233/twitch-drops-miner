@@ -70,6 +70,60 @@ pub fn directory(slug: &str, limit: usize) -> Value {
             "sort":"RELEVANCE","systemFilters":["DROPS_ENABLED"],"tags":[],"requestID":"JIRA-VXP-2397"},"sortTypeIsRecency":false}))
 }
 
+pub fn directory_unfiltered(slug: &str, limit: usize) -> Value {
+    Operation::GameDirectory.request(json!({"limit":limit,"slug":slug,"imageWidth":50,"includeCostreaming":false,
+        "options":{"broadcasterLanguages":[],"freeformTags":null,"includeRestricted":["SUB_ONLY_LIVE"],"recommendationsContext":{"platform":"web"},
+            "sort":"RELEVANCE","systemFilters":[],"tags":[],"requestID":"JIRA-VXP-2397"},"sortTypeIsRecency":false}))
+}
+
+pub fn followed_live_channels() -> Value {
+    json!({
+        "operationName": "FollowedLiveChannels",
+        "variables": {},
+        "query": "query FollowedLiveChannels { currentUser { followedLiveUsers(first: 100) { edges { node { id login } } } } }"
+    })
+}
+
+pub fn channel_ban_status(channel_id: u64) -> Value {
+    json!({
+        "operationName": "ChannelBanStatus",
+        "variables": { "channelID": channel_id.to_string() },
+        "query": "query ChannelBanStatus($channelID: ID!) { user(id: $channelID) { id self { banStatus { isPermanent expiresAt } } } }"
+    })
+}
+
+pub fn reward_campaigns() -> Value {
+    json!({
+        "operationName": "RewardCampaigns",
+        "variables": {},
+        "query": "query RewardCampaigns { rewardCampaignsAvailableToUser { id name status startsAt endsAt isSitewide rewardGroups { id unlockRequirements { minuteWatchedGoal subsGoal } categories { id displayName slug boxArtURL } rewards { id name thumbnailImage { image1xURL } } } } }"
+    })
+}
+
+pub fn reward_progress() -> Value {
+    json!({
+        "operationName": "RewardCampaignProgress",
+        "variables": {},
+        "query": "query RewardCampaignProgress { currentUser { inventory { viewerRewardDropCampaignsInProgress { id rewardGroups { id self { status currentMinutesWatched grantCount nextEligibleAt } } } } } }"
+    })
+}
+
+pub fn reward_hints() -> Value {
+    json!({
+        "operationName": "RewardCampaignHints",
+        "variables": {},
+        "query": "query RewardCampaignHints { currentUser { inventory { viewerRewardDropCampaignsInProgress { rewardGroups { id self { currentWindow { expiresAt } } rewards { id dropDetail { badge { setID } } } } } } } }"
+    })
+}
+
+pub fn completed_reward_campaigns() -> Value {
+    json!({
+        "operationName": "CompletedRewardCampaigns",
+        "variables": {},
+        "query": "query CompletedRewardCampaigns { currentUser { inventory { completedRewardCampaigns { id status } } } }"
+    })
+}
+
 pub(super) fn can_replay_response(request: &Value) -> bool {
     if let Some(batch) = request.as_array() {
         return !batch.is_empty() && batch.iter().all(can_replay_response);

@@ -2,7 +2,7 @@ use super::*;
 
 impl Mining {
     pub(super) fn watch_channel(&self, settings: &Settings) -> Option<&Channel> {
-        if settings.mining_paused || self.claim_wait.is_some() {
+        if settings.effective_paused(Utc::now()) || self.claim_wait.is_some() {
             return None;
         }
         self.channels.iter().find(|c| {
@@ -278,6 +278,7 @@ impl Mining {
 
     pub(super) async fn reselect(&mut self, settings: &Settings) {
         let now = Utc::now();
+        let paused = settings.effective_paused(now);
         if self.playback.as_ref().is_some_and(|state| {
             self.channels
                 .iter()
@@ -290,8 +291,8 @@ impl Mining {
             self.playback = None;
             self.next_playback = Instant::now();
         }
-        if self.paused != settings.mining_paused {
-            self.paused = settings.mining_paused;
+        if self.paused != paused {
+            self.paused = paused;
             self.cancel_watch();
             // Fence completed requests from before this pause/resume transition.
             self.watch_started = Instant::now();
@@ -301,6 +302,8 @@ impl Mining {
             self.poll_at = None;
             self.claim_wait = None;
             self.watch_failures = 0;
+            self.playback_failures = 0;
+            self.retry_failures = 0;
             self.next_watch = Instant::now();
             self.next_playback = Instant::now();
             self.publish = true;
@@ -319,24 +322,37 @@ impl Mining {
             self.manual = None;
             self.publish = true;
         }
+        let unbanned: Vec<_> = if settings.skip_banned_channels && self.manual.is_none() {
+            self.channels
+                .iter()
+                .filter(|c| !self.is_banned(c.identity.id, now))
+                .cloned()
+                .collect()
+        } else {
+            self.channels.clone()
+        };
+        let current = if settings.skip_banned_channels && self.manual.is_none() {
+            self.watching.filter(|id| !self.is_banned(*id, now))
+        } else {
+            self.watching
+        };
         let mut next = select_channel(
-            &self.channels,
+            &unbanned,
             &self.campaigns,
             settings,
             now,
-            self.watching,
+            current,
             self.manual.map(|manual| manual.channel),
         );
         self.avoided.retain(|_, until| Instant::now() < *until);
         if self.manual.is_none() && next.is_some_and(|id| self.avoided.contains_key(&id)) {
             // Keep a failing stream only when no other eligible stream exists.
-            let others: Vec<_> = self
-                .channels
+            let others: Vec<_> = unbanned
                 .iter()
                 .filter(|c| !self.avoided.contains_key(&c.identity.id))
                 .cloned()
                 .collect();
-            let current = self.watching.filter(|id| !self.avoided.contains_key(id));
+            let current = current.filter(|id| !self.avoided.contains_key(id));
             next = select_channel(&others, &self.campaigns, settings, now, current, None).or(next);
         }
         if next != self.watching {
@@ -346,12 +362,13 @@ impl Mining {
             self.watching = next;
             self.watch_started = Instant::now();
             self.watch_failures = 0;
+            self.playback_failures = 0;
             self.next_watch = Instant::now();
             self.poll_at = None;
             self.last_progress = None;
             self.claim_wait = None;
             self.publish = true;
-            if !settings.mining_paused
+            if !paused
                 && let Some(channel) = self.channels.iter().find(|c| Some(c.identity.id) == next)
             {
                 let status = message("status.watching", &[("channel", &channel.identity.name)]);

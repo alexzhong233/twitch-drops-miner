@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use tokio::{
     sync::{Mutex, Notify, mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
@@ -27,11 +27,12 @@ use crate::{
     store::{ClaimJournal, PendingClaim},
     twitch::{
         Endpoints, TwitchClient, TwitchError, TwitchHttp,
-        channels::select_channel,
+        channels::{BanStatus, select_channel},
         inventory::Inventory,
         oauth::{DeviceLogin, Session},
         playback::{POLL_INTERVAL, Playback},
         pubsub::{Event, PubSub},
+        rewards::RewardGroupProgress,
     },
 };
 
@@ -39,6 +40,15 @@ const WATCH_INTERVAL: Duration = Duration::from_secs(59);
 const PROGRESS_DELAY: Duration = Duration::from_secs(20);
 const CHANNEL_DELAY: Duration = Duration::from_secs(2);
 const FAILED_CHANNEL_COOLDOWN: Duration = Duration::from_secs(600);
+const BAN_CACHE_TTL: Duration = Duration::from_secs(900);
+
+fn backoff_delay(failures: u32) -> Duration {
+    Duration::from_secs(
+        10u64
+            .saturating_mul(1u64 << failures.saturating_sub(1).min(4))
+            .min(120),
+    )
+}
 
 #[cfg(test)]
 mod tests;
@@ -100,9 +110,11 @@ enum JobKind {
     Watch,
     Playback,
     Poll,
+    RewardProgress,
     Claim,
     Update,
     Notification,
+    BanCheck,
 }
 enum Job {
     Manual {
@@ -136,6 +148,11 @@ enum Job {
         requested_at: Instant,
         result: Result<Option<(String, u32)>, TwitchError>,
     },
+    RewardProgress {
+        channel: u64,
+        requested_at: Instant,
+        result: Result<Option<HashMap<String, RewardGroupProgress>>, TwitchError>,
+    },
     Claim {
         id: String,
         announce: bool,
@@ -147,6 +164,10 @@ enum Job {
         requested_at: Instant,
     },
     Notification(Result<(), TwitchError>),
+    BanCheck {
+        channel: u64,
+        result: Result<Option<BanStatus>, TwitchError>,
+    },
 }
 struct CompletedJob {
     epoch: u64,
@@ -179,6 +200,9 @@ struct Mining {
     playback: Option<Playback>,
     next_playback: Instant,
     watch_failures: u8,
+    playback_failures: u32,
+    retry_failures: u32,
+    ban_cache: HashMap<u64, (BanStatus, Instant)>,
     epoch: u64,
     refresh: bool,
     channels_dirty: bool,
@@ -289,6 +313,9 @@ impl Mining {
             playback: None,
             next_playback: now,
             watch_failures: 0,
+            playback_failures: 0,
+            retry_failures: 0,
+            ban_cache: HashMap::new(),
             epoch: 0,
             refresh: true,
             channels_dirty: false,
@@ -397,6 +424,9 @@ impl Mining {
             self.watch_started = Instant::now();
             self.last_progress = None;
             self.watch_failures = 0;
+            self.playback_failures = 0;
+            self.retry_failures = 0;
+            self.ban_cache.clear();
             self.manual = None;
             self.avoided.clear();
             self.lookup = None;
@@ -415,11 +445,14 @@ impl Mining {
         if intent.refresh != self.seen.refresh {
             self.refresh |=
                 intent.clear != self.seen.clear || !self.busy.contains(&JobKind::Inventory);
+            self.retry_failures = 0;
             self.next_retry = Instant::now();
         }
         if intent.settings != self.seen.settings {
             self.channels_dirty = true;
             self.publish = true;
+            self.retry_failures = 0;
+            self.next_retry = Instant::now();
             let minutes = self
                 .app
                 .settings
@@ -528,9 +561,22 @@ impl Mining {
                 });
                 return;
             }
-            if !settings.mining_paused
+            if !settings.effective_paused(wall)
                 && let Some(channel) = self.watching
             {
+                if settings.skip_banned_channels
+                    && self.manual.is_none()
+                    && !self.busy.contains(&JobKind::BanCheck)
+                    && self.needs_ban_check(channel, now, wall)
+                {
+                    let client = self.client.clone();
+                    self.spawn(JobKind::BanCheck, async move {
+                        Job::BanCheck {
+                            channel,
+                            result: client.channel_ban_status(channel).await,
+                        }
+                    });
+                }
                 if self
                     .claim_wait
                     .as_ref()
@@ -625,13 +671,14 @@ impl Mining {
             self.next_progress_refresh = now + Duration::from_secs(60);
             let (refresh_sequence, _) = self.app.begin_inventory_refresh().await;
             let client = self.client.clone();
+            let include_open_rewards = settings.enable_open_reward_campaigns;
             self.app
                 .status(message("gui.status.fetching_inventory", &[]))
                 .await;
             self.spawn(JobKind::Inventory, async move {
                 let requested_at = Utc::now();
                 Job::Inventory {
-                    result: client.inventory().await,
+                    result: client.inventory_with_rewards(include_open_rewards).await,
                     requested_at,
                     refresh_sequence,
                 }
@@ -676,6 +723,8 @@ impl Mining {
         use crate::app::activity::{ActivityEvent, Category, Severity};
         let settings = self.app.settings.read().await.clone();
         let now = Instant::now();
+        let wall = Utc::now();
+        let paused = settings.effective_paused(wall);
         let inventory_failed = matches!(&job, Job::Inventory { result: Err(_), .. });
         let notification = matches!(&job, Job::Notification(_));
         let playback = matches!(&job, Job::Playback { .. });
@@ -718,6 +767,15 @@ impl Mining {
                 None,
                 result.is_ok(),
             ),
+            Job::RewardProgress {
+                channel, result, ..
+            } => (
+                "progress",
+                Category::Mining,
+                Some(*channel),
+                None,
+                result.is_ok(),
+            ),
             Job::Claim { id, result, .. } => (
                 "claim",
                 Category::Claims,
@@ -730,6 +788,15 @@ impl Mining {
                 "notification",
                 Category::Account,
                 None,
+                None,
+                result.is_ok(),
+            ),
+            Job::BanCheck {
+                channel, result, ..
+            } => (
+                "ban_check",
+                Category::Mining,
+                Some(*channel),
                 None,
                 result.is_ok(),
             ),
@@ -760,13 +827,19 @@ impl Mining {
                     return Err(TwitchError::Unauthorized);
                 }
                 if requested_at < self.watch_started
-                    || settings.mining_paused
+                    || paused
                     || self.watching != Some(state.channel)
                     || !self.channels.iter().any(|c| state.matches(c))
                 {
                     return Ok(());
                 }
                 self.playback = Some(*state);
+                if result.is_ok() {
+                    self.playback_failures = 0;
+                } else {
+                    self.playback_failures = self.playback_failures.saturating_add(1);
+                    self.next_playback = now + backoff_delay(self.playback_failures);
+                }
                 // Playback acknowledgements never confirm, estimate or schedule reward minutes.
                 result.err()
             }
@@ -952,7 +1025,7 @@ impl Mining {
                     return Err(result.err().unwrap());
                 }
                 let current = self.channels.iter_mut().find(|c| {
-                    !settings.mining_paused
+                    !paused
                         && self.watching == Some(c.identity.id)
                         && c.identity.id == channel.identity.id
                         && c.broadcast_id == channel.broadcast_id
@@ -998,7 +1071,7 @@ impl Mining {
                 result,
                 requested_at,
             } => {
-                if !settings.mining_paused
+                if !paused
                     && self.watching == Some(channel)
                     && requested_at >= self.watch_started
                     && requested_at >= self.last_inventory
@@ -1008,6 +1081,29 @@ impl Mining {
                         .is_none_or(|at| *at <= requested_at)
                 {
                     let current = result.as_ref().ok().and_then(|v| v.as_ref());
+                    let watching_open_reward = settings.enable_open_reward_campaigns
+                        && self
+                            .channels
+                            .iter()
+                            .find(|c| c.identity.id == channel)
+                            .is_some_and(|ch| {
+                                self.campaigns
+                                    .iter()
+                                    .any(|c| c.is_open_reward && c.can_watch(ch, &settings, wall))
+                            });
+                    if current.is_none()
+                        && watching_open_reward
+                        && !self.busy.contains(&JobKind::RewardProgress)
+                    {
+                        let client = self.client.clone();
+                        self.spawn(JobKind::RewardProgress, async move {
+                            Job::RewardProgress {
+                                channel,
+                                requested_at: Instant::now(),
+                                result: client.open_reward_progress().await,
+                            }
+                        });
+                    }
                     let newer_progress = self
                         .last_progress
                         .as_ref()
@@ -1027,7 +1123,7 @@ impl Mining {
                         } else {
                             self.next_watch = now;
                         }
-                    } else if !confirmed && self.manual.is_none() {
+                    } else if !confirmed && !watching_open_reward && self.manual.is_none() {
                         let watching = self.channels.iter().find(|c| c.identity.id == channel);
                         for campaign in &mut self.campaigns {
                             if watching
@@ -1038,6 +1134,53 @@ impl Mining {
                                 self.channels_dirty = true;
                             }
                         }
+                        self.publish = true;
+                    }
+                }
+                result.err()
+            }
+            Job::RewardProgress {
+                channel,
+                requested_at,
+                result,
+            } => {
+                if !paused
+                    && self.watching == Some(channel)
+                    && requested_at >= self.watch_started
+                    && requested_at >= self.last_inventory
+                    && let Ok(Some(groups)) = &result
+                {
+                    let updates: Vec<_> = self
+                        .campaigns
+                        .iter()
+                        .filter(|c| c.is_open_reward && c.active(wall))
+                        .flat_map(|c| {
+                            c.drops.iter().filter_map(|d| {
+                                groups.get(&d.id).map(|g| {
+                                    (
+                                        d.id.clone(),
+                                        g.status.clone(),
+                                        g.minutes,
+                                        d.required_minutes,
+                                    )
+                                })
+                            })
+                        })
+                        .collect();
+                    let mut updated = false;
+                    for (drop_id, status, minutes, required) in updates {
+                        if status == "IN_PROGRESS" {
+                            if self.confirm(&drop_id, minutes, &settings) {
+                                updated = true;
+                            }
+                            if minutes >= required {
+                                self.refresh = true;
+                            }
+                        } else if matches!(status.as_str(), "CLAIMABLE" | "CLAIMED" | "FULFILLED") {
+                            self.refresh = true;
+                        }
+                    }
+                    if updated {
                         self.publish = true;
                     }
                 }
@@ -1156,21 +1299,54 @@ impl Mining {
             Job::Update {
                 result: Err(error), ..
             } => Some(error),
+            Job::BanCheck { channel, result } => {
+                if let Ok(Some(status)) = result {
+                    self.ban_cache.insert(channel, (status, now));
+                    if status.active(wall) {
+                        tracing::warn!(channel, "Account is banned on watched channel; switching");
+                        self.publish = true;
+                    }
+                    None
+                } else {
+                    result.err()
+                }
+            }
         };
         if let Some(error) = error {
             if matches!(error, TwitchError::Unauthorized | TwitchError::Cancelled) {
                 return Err(error);
             }
             if !inventory_failed && !notification && !playback {
-                self.next_retry = now + Duration::from_secs(10);
+                self.retry_failures = self.retry_failures.saturating_add(1);
+                self.next_retry = now + backoff_delay(self.retry_failures);
             }
             activity.message =
                 message("gui.backend.twitch_error", &[("error", &error.to_string())]);
             activity.args.insert("error".into(), error.to_string());
             self.app.record_activity(activity).await;
         } else if succeeded {
+            if !notification && !playback {
+                self.retry_failures = 0;
+            }
             self.app.recover_activity(&activity).await;
         }
         Ok(())
+    }
+
+    pub(super) fn is_banned(&self, id: u64, wall: DateTime<Utc>) -> bool {
+        self.ban_cache
+            .get(&id)
+            .is_some_and(|(status, _)| status.active(wall))
+    }
+
+    fn needs_ban_check(&self, id: u64, now: Instant, wall: DateTime<Utc>) -> bool {
+        match self.ban_cache.get(&id) {
+            None => true,
+            Some((BanStatus::Temporary(until), _)) => wall >= *until,
+            Some((BanStatus::Permanent, _)) => false,
+            Some((BanStatus::NotBanned, checked_at)) => {
+                now.duration_since(*checked_at) >= BAN_CACHE_TTL
+            }
+        }
     }
 }

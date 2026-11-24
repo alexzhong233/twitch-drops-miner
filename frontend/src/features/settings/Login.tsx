@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { mdiReload } from '@mdi/js';
 import logo from '../../assets/twitch-drops-miner-logo.svg?no-inline';
-import { useT } from '../../shared/lib/i18n';
+import { useLocale, useT } from '../../shared/lib/i18n';
 import { request } from '../../shared/lib/api';
 import {
   Button,
@@ -21,6 +21,7 @@ export default function Login({
   statusError?: boolean;
 }) {
   const t = useT();
+  const { locale, setLocale } = useLocale();
   const [password, setPassword] = useState('');
   const [remember, setRemember] = useState(false);
   const action = useAction();
@@ -36,6 +37,14 @@ export default function Login({
             className="h-12 w-9 shrink-0 object-contain"
           />
           <span className="font-semibold tracking-tight">Drops Miner</span>
+          <Button
+            type="button"
+            className="ms-auto px-2.5 text-xs"
+            aria-label={t('language')}
+            onClick={() => setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')}
+          >
+            {locale === 'zh-CN' ? 'EN' : '中'}
+          </Button>
         </div>
         <h1 className="text-[22px] font-semibold">{t('gui.auth.login_title')}</h1>
         <p className="mb-6 mt-2 text-muted">{t('login_description')}</p>

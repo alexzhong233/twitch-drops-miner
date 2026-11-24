@@ -3,6 +3,7 @@ import fixture from './fixture.json' with { type: 'json' };
 import { safeUrl, moveGame } from '../src/shared/lib/api';
 import { matchesCampaign, campaignOrder } from '../src/features/campaigns/Campaigns';
 import { plainText, translator } from '../src/shared/lib/i18n';
+import zhCN from '../../lang/zh-CN.json';
 import { groupHistory, matchesHistory, historyOrder } from '../src/features/campaigns/History';
 import type { HistoryEntry, Snapshot } from '../src/shared/lib/types';
 const snapshot: Snapshot = {
@@ -97,6 +98,8 @@ describe('boundary behavior', () => {
   it('localizes with English fallback and preserves literal user text', () => {
     expect(translator({})('watch_channel', { channel: '<b>name</b>' })).toBe('Watch <b>name</b>');
     expect(plainText('🎮 Active ✔')).toBe('Active');
+    expect(translator(zhCN)('mining')).toBe(zhCN.gui.redesign.mining);
+    expect(translator(zhCN)('watch_channel', { channel: 'streamer' })).toContain('streamer');
   });
   it('combines game selection and search without excluding unknown linkage or future campaigns', () => {
     const campaign = snapshot.campaigns[0]!;

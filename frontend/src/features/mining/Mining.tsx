@@ -4,7 +4,7 @@ import UpNext, { type useUpNextState } from './UpNext';
 import ChannelPicker from './ChannelPicker';
 import { CampaignLink } from '../campaigns/CampaignLink';
 import { Icon } from '@mdi/react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import {
   mdiPencil,
@@ -12,9 +12,11 @@ import {
   mdiPlayCircleOutline,
   mdiPause,
   mdiPlay,
+  mdiClockOutline,
   mdiChevronLeft,
   mdiChevronRight,
 } from '@mdi/js';
+import AnchoredPopover from '../../shared/ui/AnchoredPopover';
 import { InventoryRefreshButton } from '../../shared/ui/InventoryRefreshButton';
 import { useMiner } from '../../app/MinerProvider';
 import { useT } from '../../shared/lib/i18n';
@@ -57,13 +59,47 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
     setParams(next, { replace: true });
   }
   const [enterChannel, setEnterChannel] = useState(false);
+  const [pauseMenuOpen, setPauseMenuOpen] = useState(false);
+  const closePauseMenu = useCallback(() => setPauseMenuOpen(false), []);
   const action = useAction();
   if (!data) return <Empty title={t('loading')} />;
   if (edit) return <MiningPreferences />;
   const progress = data.current_drop;
-  const resuming = !data.settings.mining_paused && data.mining?.state === 'paused';
-  const paused = data.settings.mining_paused || resuming;
+  const timedUntil =
+    data.mining?.paused_until ||
+    (data.settings.mining_paused_until &&
+    new Date(data.settings.mining_paused_until).getTime() > Date.now()
+      ? data.settings.mining_paused_until
+      : null);
+  const schedulePaused =
+    data.mining?.pause_reason === 'schedule' ||
+    (data.mining?.state === 'paused' &&
+      !!data.settings.mining_hours?.enabled &&
+      !data.settings.mining_paused &&
+      !timedUntil);
+  const resuming =
+    !data.settings.mining_paused &&
+    !timedUntil &&
+    !schedulePaused &&
+    data.mining?.state === 'paused';
+  const paused = data.settings.mining_paused || !!timedUntil || schedulePaused || resuming;
   const pauseBusy = autosave.pending || autosave.busy || resuming;
+  function pauseForMinutes(minutes: number) {
+    setPauseMenuOpen(false);
+    autosave.changeMany({
+      mining_paused: false,
+      mining_paused_until: new Date(Date.now() + minutes * 60_000).toISOString(),
+    });
+  }
+  function pauseUntilTomorrow() {
+    setPauseMenuOpen(false);
+    const tomorrow = new Date();
+    tomorrow.setHours(24, 0, 0, 0);
+    autosave.changeMany({
+      mining_paused: false,
+      mining_paused_until: tomorrow.toISOString(),
+    });
+  }
   const campaign = data.campaigns.find((item) => item.id === progress?.campaign_id);
   const reward = campaign?.drops.find((drop) => drop.id === progress?.drop_id);
   const watching = data.channels.find((channel) => channel.watching);
@@ -141,15 +177,81 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
                 <Icon className="mdi-icon" path={mdiRefreshAuto} />
               </span>
             )}
-            <IconButton
-              path={paused ? mdiPlay : mdiPause}
-              label={t(paused ? 'resume_mining' : 'pause_mining')}
-              disabled={!connected || !data.login.user_id || pauseBusy}
-              aria-busy={pauseBusy}
-              onClick={() => autosave.change('mining_paused', !paused)}
-            />
+            {!paused && (
+              <AnchoredPopover
+                label={t('timed_pause')}
+                icon={mdiClockOutline}
+                open={pauseMenuOpen}
+                onToggle={() => setPauseMenuOpen((open) => !open)}
+                onClose={closePauseMenu}
+                triggerClass="icon-button"
+                triggerContent={<Icon className="mdi-icon" path={mdiClockOutline} />}
+              >
+                <div className="grid gap-1 p-1.5">
+                  <button
+                    type="button"
+                    className="button justify-start border-0 text-left text-sm"
+                    disabled={!connected || !data.login.user_id || pauseBusy}
+                    onClick={() => pauseForMinutes(10)}
+                  >
+                    {t('pause_10m')}
+                  </button>
+                  <button
+                    type="button"
+                    className="button justify-start border-0 text-left text-sm"
+                    disabled={!connected || !data.login.user_id || pauseBusy}
+                    onClick={() => pauseForMinutes(60)}
+                  >
+                    {t('pause_1h')}
+                  </button>
+                  <button
+                    type="button"
+                    className="button justify-start border-0 text-left text-sm"
+                    disabled={!connected || !data.login.user_id || pauseBusy}
+                    onClick={pauseUntilTomorrow}
+                  >
+                    {t('pause_until_tomorrow')}
+                  </button>
+                  <button
+                    type="button"
+                    className="button justify-start border-0 text-left text-sm"
+                    disabled={!connected || !data.login.user_id || pauseBusy}
+                    onClick={() => {
+                      setPauseMenuOpen(false);
+                      autosave.changeMany({ mining_paused: true, mining_paused_until: null });
+                    }}
+                  >
+                    {t('pause_indefinitely')}
+                  </button>
+                </div>
+              </AnchoredPopover>
+            )}
+            {(!paused || !schedulePaused || data.settings.mining_paused || !!timedUntil) && (
+              <IconButton
+                path={paused ? mdiPlay : mdiPause}
+                label={t(paused ? 'resume_mining' : 'pause_mining')}
+                disabled={!connected || !data.login.user_id || pauseBusy}
+                aria-busy={pauseBusy}
+                onClick={() =>
+                  autosave.changeMany({
+                    mining_paused: !paused,
+                    mining_paused_until: null,
+                  })
+                }
+              />
+            )}
           </div>
         </div>
+        {paused && (timedUntil || schedulePaused) && (
+          <p className="muted mb-3">
+            {timedUntil
+              ? t('paused_until', { time: dateTime(timedUntil, true) })
+              : t('paused_schedule', {
+                  start: data.settings.mining_hours?.start ?? '08:00',
+                  end: data.settings.mining_hours?.end ?? '22:00',
+                })}
+          </p>
+        )}
         {progress ? (
           <>
             <div className="flex items-center gap-3 md:gap-4">
@@ -292,14 +394,21 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
                   className={channel.avatar_url ? 'rounded-full' : ''}
                 />
                 <div className="min-w-0 flex-1">
-                  <a
-                    className="font-medium hover:underline"
-                    href={`https://www.twitch.tv/${encodeURIComponent(channel.login || channel.name)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    {channel.name}
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      className="font-medium hover:underline"
+                      href={`https://www.twitch.tv/${encodeURIComponent(channel.login || channel.name)}`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {channel.name}
+                    </a>
+                    {channel.followed && (
+                      <span className="rounded bg-soft px-1.5 py-0.5 text-[11px] font-medium text-muted">
+                        {t('followed_channel')}
+                      </span>
+                    )}
+                  </div>
                   <p className="muted truncate">
                     {channel.online ? (
                       <>

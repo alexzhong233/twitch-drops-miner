@@ -40,6 +40,13 @@ impl From<AppError> for Error {
                     400
                 }
             }
+            AppError::Webhook(error) => {
+                if error == twitch_drops_miner_core::notifications::WebhookError::Conflict {
+                    409
+                } else {
+                    400
+                }
+            }
             AppError::ShuttingDown | AppError::LoginRequired | AppError::SettingsConflict => 409,
             AppError::InvalidRequest
             | AppError::InvalidSettings
@@ -86,6 +93,9 @@ pub enum Request {
     TelegramBot,
     SaveTelegram(twitch_drops_miner_core::notifications::Update),
     TestTelegram,
+    Webhook,
+    SaveWebhook(twitch_drops_miner_core::notifications::WebhookUpdate),
+    TestWebhook,
     SelectChannel(ChannelSelection),
     Games(GameQuery),
     SearchChannels(ChannelQuery),
@@ -114,6 +124,9 @@ impl Request {
                 | Self::TelegramBot
                 | Self::SaveTelegram(_)
                 | Self::TestTelegram
+                | Self::Webhook
+                | Self::SaveWebhook(_)
+                | Self::TestWebhook
                 | Self::VerifyProxy { .. }
         )
     }
@@ -156,6 +169,9 @@ impl Request {
             Self::TelegramBot => return Ok(json!(app.telegram_bot().await)),
             Self::SaveTelegram(update) => return Ok(json!(app.save_telegram(update).await?)),
             Self::TestTelegram => app.test_telegram().await?,
+            Self::Webhook => return Ok(json!(app.webhook.view())),
+            Self::SaveWebhook(update) => return Ok(json!(app.save_webhook(update).await?)),
+            Self::TestWebhook => app.test_webhook().await?,
             Self::Settings => return Ok(json!(app.snapshot.read().await.settings)),
             Self::SaveSettings(patch) => {
                 if patch.to_string().len() > 1024 * 1024 {

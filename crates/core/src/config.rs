@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashSet};
 
+use chrono::{DateTime, Local, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_casefold::UnicodeCaseFold;
@@ -86,12 +87,73 @@ pub enum ProgressTimeFormat {
     HoursMinutes,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct MiningHours {
+    pub enabled: bool,
+    pub start: String,
+    pub end: String,
+}
+
+impl Default for MiningHours {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start: "08:00".into(),
+            end: "22:00".into(),
+        }
+    }
+}
+
+impl MiningHours {
+    pub fn valid(&self) -> bool {
+        let valid_clock = |value: &str| {
+            value.len() == 5
+                && value.as_bytes().get(2) == Some(&b':')
+                && value
+                    .bytes()
+                    .enumerate()
+                    .all(|(i, b)| i == 2 || b.is_ascii_digit())
+                && NaiveTime::parse_from_str(value, "%H:%M").is_ok()
+        };
+        valid_clock(&self.start) && valid_clock(&self.end)
+    }
+
+    pub fn allows_at(&self, time: NaiveTime) -> bool {
+        if !self.enabled {
+            return true;
+        }
+        let Ok(start) = NaiveTime::parse_from_str(&self.start, "%H:%M") else {
+            return true;
+        };
+        let Ok(end) = NaiveTime::parse_from_str(&self.end, "%H:%M") else {
+            return true;
+        };
+        if start == end {
+            true
+        } else if start < end {
+            time >= start && time < end
+        } else {
+            time >= start || time < end
+        }
+    }
+
+    pub fn allows_now(&self) -> bool {
+        self.allows_at(Local::now().time())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
     pub games_to_watch: Vec<String>,
     pub game_metadata: Vec<GameMetadata>,
     pub mining_paused: bool,
+    pub mining_paused_until: Option<DateTime<Utc>>,
+    pub mining_hours: MiningHours,
+    pub prefer_followed_channels: bool,
+    pub skip_banned_channels: bool,
+    pub enable_open_reward_campaigns: bool,
     pub auto_claim_drops: bool,
     pub show_progress_percentage: bool,
     pub show_progress_time: bool,
@@ -115,6 +177,11 @@ impl Default for Settings {
             games_to_watch: vec![],
             game_metadata: vec![],
             mining_paused: false,
+            mining_paused_until: None,
+            mining_hours: MiningHours::default(),
+            prefer_followed_channels: false,
+            skip_banned_channels: false,
+            enable_open_reward_campaigns: false,
             auto_claim_drops: true,
             show_progress_percentage: false,
             show_progress_time: true,
@@ -155,8 +222,11 @@ impl Settings {
         self.inventory_filters.game_name_search =
             normalize_names(&self.inventory_filters.game_name_search);
         self.proxy = self.proxy.trim().to_owned();
+        self.mining_hours.start = self.mining_hours.start.trim().to_owned();
+        self.mining_hours.end = self.mining_hours.end.trim().to_owned();
         if !(1..=6).contains(&self.connection_quality)
             || !(1..=1440).contains(&self.minimum_refresh_interval_minutes)
+            || !self.mining_hours.valid()
             || self.games_to_watch.len() > 1000
             || self.drop_name_blacklist.len() > 1000
             || self
@@ -193,10 +263,13 @@ impl Settings {
         let updates = patch.as_object().ok_or(InvalidSettings)?;
         let mut current = serde_json::to_value(self).map_err(|_| InvalidSettings)?;
         for (key, value) in updates {
-            if value.is_null() || current.get(key).is_none() {
+            if (value.is_null() && key != "mining_paused_until") || current.get(key).is_none() {
                 continue;
             }
-            if matches!(key.as_str(), "inventory_filters" | "mining_benefits") {
+            if matches!(
+                key.as_str(),
+                "inventory_filters" | "mining_benefits" | "mining_hours"
+            ) {
                 let fields = value.as_object().ok_or(InvalidSettings)?;
                 let target = current[key].as_object_mut().ok_or(InvalidSettings)?;
                 for (name, value) in fields {
@@ -211,6 +284,30 @@ impl Settings {
         let mut result: Self = serde_json::from_value(current).map_err(|_| InvalidSettings)?;
         result.normalize()?;
         Ok(result)
+    }
+
+    pub fn timed_pause_active(&self, now: DateTime<Utc>) -> bool {
+        self.mining_paused_until.is_some_and(|until| now < until)
+    }
+
+    pub fn outside_mining_hours(&self) -> bool {
+        !self.mining_hours.allows_now()
+    }
+
+    pub fn effective_paused(&self, now: DateTime<Utc>) -> bool {
+        self.mining_paused || self.timed_pause_active(now) || self.outside_mining_hours()
+    }
+
+    pub fn pause_reason(&self, now: DateTime<Utc>) -> Option<crate::dto::PauseReason> {
+        if self.mining_paused {
+            Some(crate::dto::PauseReason::Manual)
+        } else if self.timed_pause_active(now) {
+            Some(crate::dto::PauseReason::Timed)
+        } else if self.outside_mining_hours() {
+            Some(crate::dto::PauseReason::Schedule)
+        } else {
+            None
+        }
     }
 
     pub fn selected(&self, name: &str) -> bool {
@@ -609,5 +706,69 @@ mod tests {
         assert!(!updated.mining_benefits["BADGE"]);
         assert!(!updated.mining_benefits["EMOTE"]);
         assert!(updated.mining_benefits["UNKNOWN"]);
+    }
+
+    #[test]
+    fn mining_hours_and_timed_pause_validate_and_patch() {
+        let daytime = MiningHours {
+            enabled: true,
+            start: "08:00".into(),
+            end: "22:00".into(),
+        };
+        assert!(daytime.valid());
+        assert!(daytime.allows_at(NaiveTime::from_hms_opt(8, 0, 0).unwrap()));
+        assert!(daytime.allows_at(NaiveTime::from_hms_opt(15, 30, 0).unwrap()));
+        assert!(!daytime.allows_at(NaiveTime::from_hms_opt(22, 0, 0).unwrap()));
+        assert!(!daytime.allows_at(NaiveTime::from_hms_opt(7, 59, 0).unwrap()));
+
+        let overnight = MiningHours {
+            enabled: true,
+            start: "22:00".into(),
+            end: "08:00".into(),
+        };
+        assert!(overnight.allows_at(NaiveTime::from_hms_opt(23, 0, 0).unwrap()));
+        assert!(overnight.allows_at(NaiveTime::from_hms_opt(7, 59, 0).unwrap()));
+        assert!(!overnight.allows_at(NaiveTime::from_hms_opt(8, 0, 0).unwrap()));
+        assert!(!overnight.allows_at(NaiveTime::from_hms_opt(12, 0, 0).unwrap()));
+
+        let equal = MiningHours {
+            enabled: true,
+            start: "08:00".into(),
+            end: "08:00".into(),
+        };
+        assert!(equal.allows_at(NaiveTime::from_hms_opt(12, 0, 0).unwrap()));
+
+        for bad in ["8:00", "24:00", "08:60", "ab:cd", ""] {
+            assert!(
+                Settings::default()
+                    .patched(&json!({"mining_hours": {"enabled": true, "start": bad}}))
+                    .is_err()
+            );
+        }
+
+        let until: DateTime<Utc> = "2030-01-01T12:00:00Z".parse().unwrap();
+        let paused = Settings::default()
+            .patched(&json!({
+                "mining_paused_until": until,
+                "mining_hours": {"enabled": true, "start": "09:00"},
+                "prefer_followed_channels": true,
+                "skip_banned_channels": true,
+                "enable_open_reward_campaigns": true,
+            }))
+            .unwrap();
+        assert_eq!(paused.mining_paused_until, Some(until));
+        assert!(paused.timed_pause_active(until - chrono::Duration::minutes(1)));
+        assert!(!paused.timed_pause_active(until));
+        assert!(paused.mining_hours.enabled);
+        assert_eq!(paused.mining_hours.start, "09:00");
+        assert_eq!(paused.mining_hours.end, "22:00");
+        assert!(paused.prefer_followed_channels);
+        assert!(paused.skip_banned_channels);
+        assert!(paused.enable_open_reward_campaigns);
+
+        let cleared = paused
+            .patched(&json!({"mining_paused_until": null}))
+            .unwrap();
+        assert_eq!(cleared.mining_paused_until, None);
     }
 }

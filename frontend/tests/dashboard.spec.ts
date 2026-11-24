@@ -581,7 +581,7 @@ test('shared logo loads in the dashboard, login and favicon at responsive sizes'
   await expect(page).toHaveTitle('70% Rust - Drops Miner');
   await expect(page.getByRole('link', { name: 'GitHub repository' })).toHaveAttribute(
     'href',
-    'https://github.com/ohne-b/twitch-drops-miner',
+    'https://github.com/alexzhong233/twitch-drops-miner',
   );
   const logo = brand.locator('img');
   expect(await brand.evaluate((element) => getComputedStyle(element).fontSize)).toBe('16px');

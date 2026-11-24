@@ -18,7 +18,7 @@ import {
 } from '@mdi/js';
 import type { AuthStatus } from '../shared/lib/types';
 import { request } from '../shared/lib/api';
-import { I18n, useT } from '../shared/lib/i18n';
+import { I18n, useLocale, useT } from '../shared/lib/i18n';
 import { MinerProvider, useMiner } from './MinerProvider';
 import { miningTitle } from './title';
 import { Button, Empty, Notice, IconButton } from '../shared/ui/index';
@@ -44,6 +44,7 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
     }
   }, [connected, accounts.restoreView]);
   const t = useT();
+  const { locale, setLocale } = useLocale();
   const baseTitle = miningTitle(data, connected, t);
   const title =
     accounts.overview && accounts.overview.accounts.length > 1 && viewed
@@ -145,7 +146,7 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
           <div className="flex min-w-0 items-center gap-2">
             <a
               className="icon-button hidden size-11 shrink-0 lg:inline-flex"
-              href="https://github.com/ohne-b/twitch-drops-miner"
+              href="https://github.com/alexzhong233/twitch-drops-miner"
               target="_blank"
               rel="noreferrer"
               aria-label="GitHub repository"
@@ -154,6 +155,15 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
               {/* The glyph fills 20 of its 24 viewBox units: render its artwork at 32px. */}
               <Icon path={mdiGithub} className="mdi-icon size-[38.4px]!" />
             </a>
+            <button
+              type="button"
+              className="button hidden h-11 px-2.5 text-xs lg:inline-flex"
+              aria-label={t('language')}
+              title={t('language')}
+              onClick={() => setLocale(locale === 'zh-CN' ? 'en' : 'zh-CN')}
+            >
+              {locale === 'zh-CN' ? 'EN' : '中'}
+            </button>
             {isDesktop() && <DesktopUpdateLink />}
           </div>
           <div className="hidden lg:block">

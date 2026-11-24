@@ -381,6 +381,90 @@ export default function MiningPreferences() {
                     }}
                   />
                 </Field>
+                <fieldset disabled={!connected} className="space-y-3">
+                  <legend className="flex items-center gap-1 text-[13px] font-medium">
+                    {t('mining_hours')}
+                    <HelpButton label={t('mining_hours')} text={t('mining_hours_help')} />
+                  </legend>
+                  <Check
+                    label={t('mining_hours_enabled')}
+                    checked={draft.mining_hours?.enabled ?? false}
+                    onChange={(value) =>
+                      change('mining_hours', {
+                        enabled: value,
+                        start: draft.mining_hours?.start ?? '08:00',
+                        end: draft.mining_hours?.end ?? '22:00',
+                      })
+                    }
+                  />
+                  {draft.mining_hours?.enabled && (
+                    <div className="flex flex-wrap gap-3">
+                      <Field label={t('mining_hours_start')}>
+                        <input
+                          type="time"
+                          className="field"
+                          value={draft.mining_hours?.start ?? '08:00'}
+                          onChange={(event) =>
+                            change('mining_hours', {
+                              enabled: true,
+                              start: event.target.value,
+                              end: draft.mining_hours?.end ?? '22:00',
+                            })
+                          }
+                        />
+                      </Field>
+                      <Field label={t('mining_hours_end')}>
+                        <input
+                          type="time"
+                          className="field"
+                          value={draft.mining_hours?.end ?? '22:00'}
+                          onChange={(event) =>
+                            change('mining_hours', {
+                              enabled: true,
+                              start: draft.mining_hours?.start ?? '08:00',
+                              end: event.target.value,
+                            })
+                          }
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </fieldset>
+                <fieldset disabled={!connected} className="space-y-2">
+                  <div className="flex items-center gap-1">
+                    <Check
+                      label={t('prefer_followed_channels')}
+                      checked={draft.prefer_followed_channels ?? false}
+                      onChange={(value) => change('prefer_followed_channels', value)}
+                    />
+                    <HelpButton
+                      label={t('prefer_followed_channels')}
+                      text={t('prefer_followed_channels_help')}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Check
+                      label={t('skip_banned_channels')}
+                      checked={draft.skip_banned_channels ?? false}
+                      onChange={(value) => change('skip_banned_channels', value)}
+                    />
+                    <HelpButton
+                      label={t('skip_banned_channels')}
+                      text={t('skip_banned_channels_help')}
+                    />
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <Check
+                      label={t('enable_open_reward_campaigns')}
+                      checked={draft.enable_open_reward_campaigns ?? false}
+                      onChange={(value) => change('enable_open_reward_campaigns', value)}
+                    />
+                    <HelpButton
+                      label={t('enable_open_reward_campaigns')}
+                      text={t('enable_open_reward_campaigns_help')}
+                    />
+                  </div>
+                </fieldset>
               </div>
             </div>
           </div>

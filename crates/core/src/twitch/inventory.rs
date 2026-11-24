@@ -15,13 +15,29 @@ pub struct Inventory {
 
 impl TwitchClient {
     pub async fn inventory(&self) -> Result<Inventory, TwitchError> {
-        let (response, public) =
-            tokio::try_join!(self.gql(Operation::Inventory.request(json!({}))), async {
+        self.inventory_with_rewards(false).await
+    }
+
+    pub async fn inventory_with_rewards(
+        &self,
+        include_open_rewards: bool,
+    ) -> Result<Inventory, TwitchError> {
+        let (response, public, open_rewards) = tokio::try_join!(
+            self.gql(Operation::Inventory.request(json!({}))),
+            async {
                 match self.http.catalog().await {
                     Err(TwitchError::Cancelled) => Err(TwitchError::Cancelled),
                     result => Ok(result.ok()),
                 }
-            },)?;
+            },
+            async {
+                if include_open_rewards {
+                    self.open_reward_campaigns().await
+                } else {
+                    Ok(Vec::new())
+                }
+            }
+        )?;
         let inventory = response
             .pointer("/data/currentUser/inventory")
             .filter(|v| v.is_object())
@@ -88,6 +104,11 @@ impl TwitchClient {
                 if !account_ids.contains(&id) {
                     campaigns.insert(id, campaign);
                 }
+            }
+        }
+        for campaign in open_rewards {
+            if !campaigns.contains_key(&campaign.id) {
+                campaigns.insert(campaign.id.clone(), campaign);
             }
         }
         Ok(Inventory {

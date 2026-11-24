@@ -76,6 +76,8 @@ pub enum AppError {
     Account(#[from] crate::accounts::Error),
     #[error(transparent)]
     Telegram(#[from] crate::notifications::Error),
+    #[error(transparent)]
+    Webhook(#[from] crate::notifications::WebhookError),
     #[error("invalid_request")]
     InvalidRequest,
     #[error("invalid_manual_duration")]

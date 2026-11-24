@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ApiError, request } from '../shared/lib/api';
-import type { Filters, Settings } from '../shared/lib/types';
+import type { Filters, MiningHours, Settings } from '../shared/lib/types';
 
 export type Changes = Partial<
-  Omit<Settings, 'revision' | 'games_available' | 'game_keys' | 'inventory_filters'>
-> & { inventory_filters?: Partial<Filters> };
-const nested = ['inventory_filters', 'mining_benefits'] as const;
+  Omit<
+    Settings,
+    'revision' | 'games_available' | 'game_keys' | 'inventory_filters' | 'mining_hours'
+  >
+> & { inventory_filters?: Partial<Filters>; mining_hours?: Partial<MiningHours> };
+const nested = ['inventory_filters', 'mining_benefits', 'mining_hours'] as const;
+const defaultMiningHours: MiningHours = { enabled: false, start: '08:00', end: '22:00' };
 const reloadKey = 'tdm.settings-draft';
 export function mergeDraft(settings: Settings, changes: Changes): Settings {
   return {
@@ -13,6 +17,7 @@ export function mergeDraft(settings: Settings, changes: Changes): Settings {
     ...changes,
     inventory_filters: { ...settings.inventory_filters, ...changes.inventory_filters },
     mining_benefits: { ...settings.mining_benefits, ...changes.mining_benefits },
+    mining_hours: { ...defaultMiningHours, ...settings.mining_hours, ...changes.mining_hours },
   };
 }
 export function remainingChanges(queued: Changes, sent: Changes): Changes {
@@ -158,13 +163,14 @@ export function useAutosave(
     const current = mergeDraft(latest.current, queued.current);
     let next = typeof value === 'function' ? value(current[key]) : value;
     if ((nested as readonly string[]).includes(key)) {
+      const currentNested = (
+        key === 'mining_hours' ? { ...defaultMiningHours, ...current.mining_hours } : current[key]
+      ) as Record<string, unknown>;
       next = {
         ...(queued.current[key] as object),
         ...Object.fromEntries(
           Object.entries(next as object).filter(
-            ([field, item]) =>
-              JSON.stringify(item) !==
-              JSON.stringify((current[key] as Record<string, unknown>)[field]),
+            ([field, item]) => JSON.stringify(item) !== JSON.stringify(currentNested[field]),
           ),
         ),
       } as Settings[K];
@@ -177,15 +183,28 @@ export function useAutosave(
     setError('');
   }
 
+  function changeMany(updates: Changes) {
+    if (!Object.keys(queued.current).length) baseline.current = latest.current;
+    if (!latest.current) return;
+    queued.current = { ...queued.current, ...updates };
+    setChanges(queued.current);
+    setError('');
+  }
+
   async function save(refresh = false) {
     if (record.invalidated || sending.current || !latest.current || !connected) return;
     const sent = queued.current;
     if (!Object.keys(sent).length) return;
+    const clockValid = (value: unknown) =>
+      typeof value === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
     if (
       ('minimum_refresh_interval_minutes' in sent &&
         (!Number.isInteger(sent.minimum_refresh_interval_minutes) ||
           sent.minimum_refresh_interval_minutes! < 1 ||
           sent.minimum_refresh_interval_minutes! > 1440)) ||
+      ('mining_hours' in sent &&
+        ((sent.mining_hours?.start !== undefined && !clockValid(sent.mining_hours.start)) ||
+          (sent.mining_hours?.end !== undefined && !clockValid(sent.mining_hours.end)))) ||
       ('proxy' in sent && sent.proxy !== '' && !/^https?:\/\/[^\s]+$/i.test(sent.proxy ?? ''))
     ) {
       setError('settings_invalid');
@@ -246,6 +265,7 @@ export function useAutosave(
   return {
     draft: settings ? mergeDraft(settings, changes) : undefined,
     change,
+    changeMany,
     busy,
     pending,
     error,

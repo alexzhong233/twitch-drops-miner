@@ -63,6 +63,7 @@ pub struct Application {
     pub(crate) settings_slot: Arc<Semaphore>,
     pub notifications: broadcast::Sender<Notification>,
     pub telegram: Arc<crate::notifications::Telegram>,
+    pub webhook: Arc<crate::notifications::Webhook>,
     pub(crate) directory_queries: RwLock<Option<mpsc::Sender<commands::DirectoryRequest>>>,
     commands: mpsc::Sender<CommandRequest>,
 }
@@ -71,23 +72,32 @@ impl Application {
     pub fn open(directory: PathBuf) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
         let data = Arc::new(DataDirectory::open(directory)?);
         let telegram = Arc::new(crate::notifications::Telegram::open(&data.path)?);
-        Self::open_account(data, crate::accounts::PRIMARY.into(), telegram, None)
+        let webhook = Arc::new(crate::notifications::Webhook::open(&data.path)?);
+        Self::open_account(
+            data,
+            crate::accounts::PRIMARY.into(),
+            telegram,
+            webhook,
+            None,
+        )
     }
 
     pub(crate) fn open_account(
         data: Arc<DataDirectory>,
         account_id: String,
         telegram: Arc<crate::notifications::Telegram>,
+        webhook: Arc<crate::notifications::Webhook>,
         connection: Option<&crate::accounts::Connection>,
     ) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
         let settings = data.settings()?;
-        Self::with_account_settings(data, account_id, telegram, connection, settings)
+        Self::with_account_settings(data, account_id, telegram, webhook, connection, settings)
     }
 
     pub(crate) fn with_account_settings(
         data: Arc<DataDirectory>,
         account_id: String,
         telegram: Arc<crate::notifications::Telegram>,
+        webhook: Arc<crate::notifications::Webhook>,
         connection: Option<&crate::accounts::Connection>,
         mut settings: Settings,
     ) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
@@ -129,6 +139,7 @@ impl Application {
                 settings_slot: Arc::new(Semaphore::new(1)),
                 notifications: broadcast::channel(32).0,
                 telegram,
+                webhook,
                 directory_queries: RwLock::new(None),
                 commands,
             }),
@@ -146,6 +157,7 @@ impl Application {
         *cancel = CancellationToken::new();
         if self.accounts.get().is_none() {
             self.telegram.cancel_pending();
+            self.webhook.cancel_pending();
         }
     }
 
@@ -338,6 +350,7 @@ impl Application {
                 reward: drop.name.clone(),
                 image_url: drop.image_url(),
                 epoch: self.telegram.epoch(),
+                webhook_epoch: self.webhook.epoch(),
             }),
         });
     }

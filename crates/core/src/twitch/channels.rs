@@ -10,7 +10,7 @@ use url::Url;
 use super::{
     RetryPolicy, TwitchClient, TwitchError, diagnostics,
     inventory::values,
-    operations::{Operation, directory},
+    operations::{self, Operation, directory},
     success,
 };
 use crate::{
@@ -25,6 +25,23 @@ static BEACON: LazyLock<Regex> =
 static SETTINGS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"(?i)src="(https?://[^"\s]+/config/settings\.[0-9a-f]{32}\.js)""#).unwrap()
 });
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BanStatus {
+    NotBanned,
+    Temporary(DateTime<Utc>),
+    Permanent,
+}
+
+impl BanStatus {
+    pub fn active(self, now: DateTime<Utc>) -> bool {
+        match self {
+            Self::NotBanned => false,
+            Self::Temporary(until) => now < until,
+            Self::Permanent => true,
+        }
+    }
+}
 
 /// Accept only a Twitch login or a channel root URL, never an arbitrary fetch target.
 pub fn channel_login(input: &str) -> Option<String> {
@@ -179,7 +196,7 @@ impl TwitchClient {
             .collect();
         campaigns.sort_by_cached_key(|c| c.mining_priority(settings, now));
         let mut channels = BTreeMap::new();
-        let mut directories = BTreeMap::new();
+        let mut directories: BTreeMap<u64, (&Game, bool)> = BTreeMap::new();
         for campaign in &campaigns {
             if !campaign.allowed_channels.is_empty() {
                 for identity in &campaign.allowed_channels {
@@ -190,7 +207,8 @@ impl TwitchClient {
             } else {
                 directories
                     .entry(campaign.game.id)
-                    .or_insert(&campaign.game);
+                    .and_modify(|(_, has_regular)| *has_regular |= !campaign.is_open_reward)
+                    .or_insert((&campaign.game, !campaign.is_open_reward));
             }
         }
         if let Some(current) = current {
@@ -204,8 +222,12 @@ impl TwitchClient {
         self.update_channels(&mut restricted).await?;
         let mut channels: BTreeMap<_, _> =
             restricted.into_iter().map(|c| (c.identity.id, c)).collect();
-        let games: Vec<_> = directories.into_values().collect();
-        for games in games.chunks(20) {
+        let regular_games: Vec<_> = directories
+            .values()
+            .filter(|(_, has_regular)| *has_regular)
+            .map(|(game, _)| *game)
+            .collect();
+        for games in regular_games.chunks(20) {
             let responses = self
                 .batch(
                     games
@@ -231,6 +253,44 @@ impl TwitchClient {
                 }
             }
         }
+        let open_reward_games: Vec<_> = directories
+            .values()
+            .filter(|(_, has_regular)| !*has_regular)
+            .map(|(game, _)| *game)
+            .collect();
+        for games in open_reward_games.chunks(20) {
+            let responses = self
+                .batch(
+                    games
+                        .iter()
+                        .map(|g| operations::directory_unfiltered(&g.slug, DIRECTORY_CHANNELS))
+                        .collect(),
+                )
+                .await?;
+            for (game, response) in games.iter().zip(responses) {
+                for edge in
+                    values(&response["data"]["game"]["streams"]["edges"]).take(DIRECTORY_CHANNELS)
+                {
+                    if let Some(mut channel) = directory_channel(&edge["node"], game) {
+                        channel.drops_enabled = false;
+                        channels
+                            .entry(channel.identity.id)
+                            .and_modify(|old| {
+                                let acl = old.acl_based;
+                                let drops_enabled = old.drops_enabled;
+                                *old = channel.clone();
+                                old.acl_based = acl;
+                                old.drops_enabled = drops_enabled;
+                            })
+                            .or_insert(channel);
+                    }
+                }
+            }
+        }
+        if settings.prefer_followed_channels {
+            self.merge_followed_channels(&campaigns, &mut channels)
+                .await?;
+        }
         if let Some(current) = current
             && let Some(updated) = channels.get_mut(&current.identity.id)
         {
@@ -252,6 +312,7 @@ impl TwitchClient {
             (
                 channel_priority(c, &mineable),
                 Reverse(c.acl_based),
+                Reverse(settings.prefer_followed_channels && c.followed),
                 Reverse(c.viewers),
                 c.identity.id,
             )
@@ -268,6 +329,103 @@ impl TwitchClient {
         }
         channels.truncate(MAX_CHANNELS);
         Ok(channels)
+    }
+
+    pub async fn channel_ban_status(
+        &self,
+        channel_id: u64,
+    ) -> Result<Option<BanStatus>, TwitchError> {
+        let Some(response) = self
+            .gql_optional(
+                operations::channel_ban_status(channel_id),
+                std::time::Duration::from_secs(5),
+            )
+            .await?
+        else {
+            return Ok(None);
+        };
+        let Some(user) = response.pointer("/data/user").filter(|v| !v.is_null()) else {
+            return Ok(None);
+        };
+        let ban = &user["self"]["banStatus"];
+        if ban.is_null() {
+            return Ok(Some(BanStatus::NotBanned));
+        }
+        if !ban.is_object() {
+            return Ok(None);
+        }
+        if ban["isPermanent"].as_bool() == Some(true) {
+            return Ok(Some(BanStatus::Permanent));
+        }
+        if let Some(expires_at) = ban["expiresAt"]
+            .as_str()
+            .and_then(|value| value.parse::<DateTime<Utc>>().ok())
+            && expires_at > Utc::now()
+        {
+            return Ok(Some(BanStatus::Temporary(expires_at)));
+        }
+        Ok(Some(BanStatus::NotBanned))
+    }
+
+    async fn merge_followed_channels(
+        &self,
+        campaigns: &[&Campaign],
+        channels: &mut BTreeMap<u64, Channel>,
+    ) -> Result<(), TwitchError> {
+        let Some(response) = self
+            .gql_optional(
+                operations::followed_live_channels(),
+                std::time::Duration::from_secs(10),
+            )
+            .await?
+        else {
+            return Ok(());
+        };
+        let mut stubs = Vec::new();
+        for edge in values(&response["data"]["currentUser"]["followedLiveUsers"]["edges"]).take(100)
+        {
+            let node = &edge["node"];
+            let Ok(identity) = ChannelIdentity::parse(node) else {
+                continue;
+            };
+            if identity.id == 0 {
+                continue;
+            }
+            if let Some(existing) = channels.get_mut(&identity.id) {
+                existing.followed = true;
+            } else {
+                let mut channel = Channel::offline(identity, false);
+                channel.followed = true;
+                stubs.push(channel);
+            }
+        }
+        if stubs.is_empty() {
+            return Ok(());
+        }
+        match tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            self.update_channels(&mut stubs),
+        )
+        .await
+        {
+            Ok(Ok(())) => {
+                for stub in stubs {
+                    if stub.online() && campaigns.iter().any(|c| c.matches_channel(&stub)) {
+                        channels.insert(stub.identity.id, stub);
+                    }
+                }
+            }
+            Ok(Err(error @ (TwitchError::Unauthorized | TwitchError::Cancelled))) => {
+                return Err(error);
+            }
+            _ if self.http.cancel.is_cancelled() => return Err(TwitchError::Cancelled),
+            _ => {
+                tracing::warn!(
+                    "Followed channels live lookup failed; continuing without extra streams"
+                );
+            }
+        }
+        Ok(())
     }
 
     pub async fn update_channels(&self, channels: &mut [Channel]) -> Result<(), TwitchError> {
@@ -524,6 +682,7 @@ fn directory_channel(raw: &Value, game: &Game) -> Option<Channel> {
         viewers: number(&raw["viewersCount"]),
         drops_enabled: true,
         acl_based: false,
+        followed: false,
         beacon_url: None,
     })
 }
@@ -563,6 +722,7 @@ pub fn select_channel(
         (
             channel_priority(c, &campaigns),
             Reverse(c.acl_based),
+            Reverse(settings.prefer_followed_channels && c.followed),
             Reverse(c.viewers),
             c.identity.id,
         )
@@ -574,7 +734,12 @@ pub fn select_channel(
         && (
             channel_priority(current, &campaigns),
             Reverse(current.acl_based),
-        ) <= (channel_priority(best, &campaigns), Reverse(best.acl_based))
+            Reverse(settings.prefer_followed_channels && current.followed),
+        ) <= (
+            channel_priority(best, &campaigns),
+            Reverse(best.acl_based),
+            Reverse(settings.prefer_followed_channels && best.followed),
+        )
     {
         return Some(current.identity.id);
     }
@@ -910,6 +1075,7 @@ mod tests {
             viewers: Some(50),
             drops_enabled: true,
             acl_based: false,
+            followed: false,
             beacon_url: None,
         }
     }
@@ -1639,5 +1805,150 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn followed_channels_break_ties_within_same_priority_and_acl_only_when_enabled() {
+        let now = Utc::now();
+        let mut campaign = Campaign::parse(&campaign_json("rust"), &HashMap::new(), now).unwrap();
+        campaign.allowed_channels.clear();
+        let mut popular = channel(10);
+        popular.viewers = Some(5000);
+        popular.followed = false;
+        let mut followed = channel(20);
+        followed.viewers = Some(50);
+        followed.followed = true;
+
+        let disabled = Settings {
+            games_to_watch: vec!["Rust".into()],
+            prefer_followed_channels: false,
+            ..Settings::default()
+        };
+        assert_eq!(
+            select_channel(
+                &[popular.clone(), followed.clone()],
+                std::slice::from_ref(&campaign),
+                &disabled,
+                now,
+                Some(10),
+                None,
+            ),
+            Some(10)
+        );
+
+        let enabled = Settings {
+            prefer_followed_channels: true,
+            ..disabled
+        };
+        // Followed channel wins initially and even preempts an equal-priority non-followed channel.
+        assert_eq!(
+            select_channel(
+                &[popular.clone(), followed.clone()],
+                std::slice::from_ref(&campaign),
+                &enabled,
+                now,
+                None,
+                None,
+            ),
+            Some(20)
+        );
+        assert_eq!(
+            select_channel(
+                &[popular, followed.clone()],
+                std::slice::from_ref(&campaign),
+                &enabled,
+                now,
+                Some(10),
+                None,
+            ),
+            Some(20)
+        );
+
+        // Followed never overrides ACL priority.
+        let mut acl_channel = channel(30);
+        acl_channel.acl_based = true;
+        acl_channel.followed = false;
+        let mut acl_campaign = campaign.clone();
+        acl_campaign.id = "acl".into();
+        acl_campaign.allowed_channels = vec![acl_channel.identity.clone()];
+        assert_eq!(
+            select_channel(
+                &[followed, acl_channel],
+                &[campaign, acl_campaign],
+                &enabled,
+                now,
+                None,
+                None,
+            ),
+            Some(30)
+        );
+    }
+
+    #[tokio::test]
+    async fn channel_ban_status_parses_permanent_temporary_expired_and_null() {
+        let now = Utc::now();
+        let future = (now + Duration::hours(2)).to_rfc3339();
+        let past = (now - Duration::hours(2)).to_rfc3339();
+        for (body, expected) in [
+            (
+                json!({"data":{"user":{"id":"10","self":{"banStatus":{"isPermanent":true,"expiresAt":null}}}}}),
+                Some(BanStatus::Permanent),
+            ),
+            (
+                json!({"data":{"user":{"id":"10","self":{"banStatus":null}}}}),
+                Some(BanStatus::NotBanned),
+            ),
+            (
+                json!({"data":{"user":{"id":"10","self":{"banStatus":{"isPermanent":false,"expiresAt":past}}}}}),
+                Some(BanStatus::NotBanned),
+            ),
+        ] {
+            let server = MockServer::start().await;
+            gql_mock(&server, move |_| body.clone()).await;
+            let client = TwitchClient::new(Arc::new(http(&server)), &session());
+            let status = client.channel_ban_status(10).await.unwrap();
+            assert_eq!(status, expected);
+        }
+        let server = MockServer::start().await;
+        gql_mock(&server, move |_| {
+            json!({"data":{"user":{"id":"10","self":{"banStatus":{"isPermanent":false,"expiresAt":future}}}}})
+        })
+        .await;
+        let client = TwitchClient::new(Arc::new(http(&server)), &session());
+        let status = client.channel_ban_status(10).await.unwrap().unwrap();
+        assert!(matches!(status, BanStatus::Temporary(_)));
+        assert!(status.active(now));
+    }
+
+    #[tokio::test]
+    async fn followed_channels_lookup_adds_live_followed_channels_outside_top_directory() {
+        let server = MockServer::start().await;
+        let mut campaign =
+            Campaign::parse(&campaign_json("rust"), &HashMap::new(), Utc::now()).unwrap();
+        campaign.allowed_channels.clear();
+        gql_mock(&server, |query| match query["operationName"].as_str().unwrap() {
+            "DirectoryPage_Game" => json!({"data":{"game":{"streams":{"edges":[
+                {"node":{"id":"b1","viewersCount":900,"broadcaster":{"id":"10","login":"top_streamer","displayName":"Top"}}}
+            ]}}}}),
+            "FollowedLiveChannels" => json!({"data":{"currentUser":{"followedLiveUsers":{"edges":[
+                {"node":{"id":"99","login":"friend_streamer"}}
+            ]}}}}),
+            "VideoPlayerStreamInfoOverlayChannel" => json!({"data":{"user":{"id":"99","displayName":"Friend","stream":{"id":"b2","viewersCount":12},"broadcastSettings":{"game":{"id":"1","name":"Rust","displayName":"Rust","slug":"rust"}}}}}),
+            "DropsHighlightService_AvailableDrops" => json!({"data":{"channel":{"viewerDropCampaigns":[{"id":"rust"}]}}}),
+            _ => panic!("unexpected op: {query}"),
+        })
+        .await;
+        let client = TwitchClient::new(Arc::new(http(&server)), &session());
+        let settings = Settings {
+            games_to_watch: vec!["Rust".into()],
+            prefer_followed_channels: true,
+            ..Settings::default()
+        };
+        let list = client.channels(&[campaign], &settings, None).await.unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].identity.id, 99);
+        assert!(list[0].followed);
+        assert_eq!(list[1].identity.id, 10);
+        assert!(!list[1].followed);
     }
 }

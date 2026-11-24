@@ -171,6 +171,14 @@ impl From<AppError> for ApiError {
                 },
                 error.code(),
             ),
+            AppError::Webhook(error) => Self(
+                if error == twitch_drops_miner_core::notifications::WebhookError::Conflict {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                error.code(),
+            ),
             AppError::InvalidRequest => Self::invalid(),
             AppError::InvalidManualDuration => {
                 Self(StatusCode::BAD_REQUEST, "invalid_manual_duration")
@@ -227,6 +235,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/telegram", get(telegram).post(save_telegram))
         .route("/api/telegram/bot", get(telegram_bot))
         .route("/api/telegram/test", post(test_telegram))
+        .route("/api/webhook", get(webhook).post(save_webhook))
+        .route("/api/webhook/test", post(test_webhook))
         .route("/api/settings/verify-proxy", post(verify_proxy))
         .route("/api/version", get(version))
         .route("/api/close", post(close));
@@ -634,5 +644,22 @@ async fn telegram_bot(
 }
 async fn test_telegram(State(app): State<Arc<App>>) -> Result<Json<Value>, ApiError> {
     app.test_telegram().await?;
+    Ok(Json(json!({"success":true})))
+}
+
+async fn webhook(
+    State(app): State<Arc<App>>,
+) -> Json<twitch_drops_miner_core::notifications::WebhookView> {
+    Json(app.webhook.view())
+}
+async fn save_webhook(
+    State(app): State<Arc<App>>,
+    request: Request,
+) -> Result<Json<twitch_drops_miner_core::notifications::WebhookView>, ApiError> {
+    let update = document(request).await?;
+    Ok(Json(app.application.save_webhook(update).await?))
+}
+async fn test_webhook(State(app): State<Arc<App>>) -> Result<Json<Value>, ApiError> {
+    app.test_webhook().await?;
     Ok(Json(json!({"success":true})))
 }

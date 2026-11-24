@@ -40,6 +40,7 @@ impl AccountManager {
                 data,
                 id.clone(),
                 self.telegram.clone(),
+                self.webhook.clone(),
                 Some(&self.connection.read().await.0),
             )?;
             let _ = app.accounts.set(Arc::downgrade(self));

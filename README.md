@@ -6,6 +6,15 @@
 
 <p align="center">Mine timed Twitch Drops without streaming video or audio.</p>
 
+> [!NOTE]
+> **Fork (`alexzhong233/twitch-drops-miner`)**: Maintained fork of [ohne-b/twitch-drops-miner](https://github.com/ohne-b/twitch-drops-miner) keeping the lightweight Rust + React + Device-Code architecture (~20 MB RAM on ARM64) while integrating selected features from [rangermix/TwitchDropsMiner](https://github.com/rangermix/TwitchDropsMiner):
+> - Simplified Chinese (`简体中文`) & English UI with automatic locale detection and manual switcher
+> - Discord Embed & Generic JSON Webhook notifications (`Settings → Notifications`)
+> - Daily Mining Hours (local timezone schedule, including overnight ranges) & Timed Quick Pause (`10m` / `1h` / `Tomorrow` / `Manual`)
+> - Prefer Followed Channels, Auto-Skip Banned Channels, & Sitewide Open Reward Campaigns
+> - Exponential reconnect/playback backoff hardening for unstable proxy/network links
+> - Multi-arch Docker image (`linux/amd64`, `linux/arm64`): `ghcr.io/alexzhong233/twitch-drops-miner:latest`
+
 <p align="center">
   <a href="https://github.com/ohne-b/twitch-drops-miner?tab=License-1-ov-file"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial-9146ff" alt="License: PolyForm Noncommercial"></a>
 </p>
