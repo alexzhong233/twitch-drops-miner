@@ -1,4 +1,7 @@
-use std::collections::{BTreeMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::Arc,
+};
 
 use chrono::{DateTime, Local, NaiveTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -143,6 +146,25 @@ impl MiningHours {
     }
 }
 
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SettingsIndex {
+    compiled: Option<Arc<CompiledSettingsIndex>>,
+}
+
+#[derive(Debug)]
+struct CompiledSettingsIndex {
+    games_source: Vec<String>,
+    games: HashMap<String, usize>,
+    blacklist_source: Vec<String>,
+    blacklist_folded: Vec<(String, String)>,
+}
+
+impl PartialEq for SettingsIndex {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Settings {
@@ -169,6 +191,8 @@ pub struct Settings {
     pub proxy: String,
     pub connection_quality: u8,
     pub minimum_refresh_interval_minutes: u32,
+    #[serde(skip)]
+    pub(crate) index: SettingsIndex,
 }
 
 impl Default for Settings {
@@ -200,6 +224,7 @@ impl Default for Settings {
             proxy: String::new(),
             connection_quality: 3,
             minimum_refresh_interval_minutes: 30,
+            index: SettingsIndex::default(),
         }
     }
 }
@@ -256,7 +281,35 @@ impl Settings {
         for (kind, enabled) in Self::default().mining_benefits {
             self.mining_benefits.entry(kind).or_insert(enabled);
         }
+        self.rebuild_index();
         Ok(())
+    }
+
+    fn rebuild_index(&mut self) {
+        let mut games = HashMap::with_capacity(self.games_to_watch.len());
+        for (priority, game) in self.games_to_watch.iter().enumerate() {
+            games.entry(fold(game)).or_insert(priority);
+        }
+        let blacklist_folded = self
+            .drop_name_blacklist
+            .iter()
+            .filter(|word| !word.is_empty())
+            .map(|word| (word.clone(), fold(word)))
+            .collect();
+        self.index = SettingsIndex {
+            compiled: Some(Arc::new(CompiledSettingsIndex {
+                games_source: self.games_to_watch.clone(),
+                games,
+                blacklist_source: self.drop_name_blacklist.clone(),
+                blacklist_folded,
+            })),
+        };
+    }
+
+    pub(crate) fn folded_blacklist(&self) -> Option<&[(String, String)]> {
+        let compiled = self.index.compiled.as_ref()?;
+        (compiled.blacklist_source == self.drop_name_blacklist)
+            .then_some(compiled.blacklist_folded.as_slice())
     }
 
     pub fn patched(&self, patch: &Value) -> Result<Self, InvalidSettings> {
@@ -311,13 +364,29 @@ impl Settings {
     }
 
     pub fn selected(&self, name: &str) -> bool {
+        if self.games_to_watch.is_empty() {
+            return false;
+        }
         let name = fold(name);
+        if let Some(compiled) = &self.index.compiled
+            && compiled.games_source == self.games_to_watch
+        {
+            return compiled.games.contains_key(&name);
+        }
         self.games_to_watch.iter().any(|game| fold(game) == name)
     }
 
     pub fn game_priority(&self, name: Option<&str>) -> usize {
+        if self.games_to_watch.is_empty() {
+            return usize::MAX;
+        }
         name.and_then(|name| {
             let name = fold(name);
+            if let Some(compiled) = &self.index.compiled
+                && compiled.games_source == self.games_to_watch
+            {
+                return compiled.games.get(&name).copied();
+            }
             self.games_to_watch
                 .iter()
                 .position(|game| fold(game) == name)
@@ -770,5 +839,46 @@ mod tests {
             .patched(&json!({"mining_paused_until": null}))
             .unwrap();
         assert_eq!(cleared.mining_paused_until, None);
+    }
+
+    #[test]
+    fn settings_index_matches_linear_lookup_across_saved_patched_and_mutated_states() {
+        let saved = Settings::from_saved(json!({
+            "games_to_watch": ["STRASSE", "Rust", "Apex Legends"],
+            "drop_name_blacklist": ["COAT", ""]
+        }))
+        .unwrap();
+        assert!(saved.selected("Straße"));
+        assert!(saved.selected("rust"));
+        assert!(!saved.selected("Unknown"));
+        assert_eq!(saved.game_priority(Some("Straße")), 0);
+        assert_eq!(saved.game_priority(Some("APEX LEGENDS")), 2);
+        assert_eq!(saved.game_priority(Some("Unknown")), usize::MAX);
+        assert_eq!(saved.folded_blacklist().unwrap().len(), 1);
+
+        let literal = Settings {
+            games_to_watch: vec!["STRASSE".into(), "Rust".into(), "Apex Legends".into()],
+            drop_name_blacklist: vec!["COAT".into()],
+            ..Settings::default()
+        };
+        assert!(saved == literal);
+        assert_eq!(
+            saved.game_priority(Some("Straße")),
+            literal.game_priority(Some("Straße"))
+        );
+
+        let patched = saved
+            .patched(&json!({"games_to_watch": ["Apex Legends", "Rust"]}))
+            .unwrap();
+        assert!(!patched.selected("Straße"));
+        assert_eq!(patched.game_priority(Some("apex legends")), 0);
+        assert_eq!(patched.game_priority(Some("rust")), 1);
+
+        // In-place mutation must safely fall back instead of reading stale index data.
+        let mut mutated = patched;
+        mutated.games_to_watch = vec!["Valorant".into(), "Rust".into()];
+        assert!(mutated.selected("valorant"));
+        assert!(!mutated.selected("apex legends"));
+        assert_eq!(mutated.game_priority(Some("rust")), 1);
     }
 }

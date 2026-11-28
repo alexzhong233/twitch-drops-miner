@@ -367,11 +367,30 @@ impl Mining {
         );
         let mut tick = tokio::time::interval(Duration::from_secs(1));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let mut events_closed = false;
         loop {
             tokio::select! {biased;
                 _=self.client.http.cancel.cancelled()=>return Err(TwitchError::Cancelled),
                 changed=self.intent.changed()=>{if changed.is_err(){return Ok(());}self.apply_intent(pool).await;},
-                event=self.events.recv()=>{if let Some(event)=event{self.event(event).await?;}},
+                event=self.events.recv(),if !events_closed=>{
+                    match event {
+                        Some(event)=>{
+                            let viewers_only = matches!(event, Event::Viewers { .. });
+                            let refresh_count = self.refresh_channels.len();
+                            self.event(event).await?;
+                            if viewers_only
+                                && self.watching.is_some()
+                                && self.refresh_channels.len() == refresh_count
+                            {
+                                continue;
+                            }
+                        },
+                        None=>{
+                            events_closed = true;
+                            continue;
+                        },
+                    }
+                },
                 result=self.jobs.join_next(),if !self.jobs.is_empty()=>{
                     match result {
                         Some(Ok(completed))=>{

@@ -54,6 +54,19 @@ impl DropPolicy {
         keywords: &[String],
         target: impl Fn(&Drop) -> bool,
     ) -> Self {
+        let folded_keywords: Vec<(String, String)> = keywords
+            .iter()
+            .filter(|word| !word.is_empty())
+            .map(|word| (word.clone(), fold(word)))
+            .collect();
+        Self::for_targets_with_folded(drops, &folded_keywords, target)
+    }
+
+    pub(crate) fn for_targets_with_folded(
+        drops: &[Drop],
+        folded_keywords: &[(String, String)],
+        target: impl Fn(&Drop) -> bool,
+    ) -> Self {
         let by_id: HashMap<_, _> = drops.iter().map(|d| (d.id.as_str(), d)).collect();
         let mut dependents: HashMap<&str, Vec<&str>> = HashMap::new();
         for drop in drops {
@@ -63,16 +76,18 @@ impl DropPolicy {
         }
         let mut result = Self::default();
         let mut ignored = VecDeque::new();
-        for drop in drops.iter().filter(|d| !d.claimed) {
-            let name = fold(&drop.name);
-            if let Some(keyword) = keywords
-                .iter()
-                .find(|word| !word.is_empty() && name.contains(&fold(word)))
-            {
-                result
-                    .reasons
-                    .insert(drop.id.clone(), IgnoreReason::Keyword(keyword.clone()));
-                ignored.push_back(drop.id.as_str());
+        if !folded_keywords.is_empty() {
+            for drop in drops.iter().filter(|d| !d.claimed) {
+                let name = fold(&drop.name);
+                if let Some((keyword, _)) = folded_keywords
+                    .iter()
+                    .find(|(_, folded)| name.contains(folded.as_str()))
+                {
+                    result
+                        .reasons
+                        .insert(drop.id.clone(), IgnoreReason::Keyword(keyword.clone()));
+                    ignored.push_back(drop.id.as_str());
+                }
             }
         }
         while let Some(id) = ignored.pop_front() {

@@ -180,7 +180,7 @@ impl TwitchHttp {
             .catalog_client
             .request(method, url)
             .header(header::USER_AGENT, USER_AGENT)
-            .timeout(Duration::from_secs(if head { 3 } else { 5 }));
+            .timeout(Duration::from_secs(if head { 6 } else { 8 }));
         let mut response = tokio::select! {biased;
             _ = self.cancel.cancelled() => return Err(TwitchError::Cancelled),
             result = request.send() => result.map_err(|e| {

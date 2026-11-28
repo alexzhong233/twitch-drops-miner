@@ -464,19 +464,28 @@ impl Campaign {
         !self.valid || self.ends_at <= now
     }
     pub fn policy(&self, settings: &Settings) -> DropPolicy {
-        DropPolicy::evaluate(&self.drops, &settings.drop_name_blacklist)
+        if let Some(folded) = settings.folded_blacklist() {
+            DropPolicy::for_targets_with_folded(&self.drops, folded, |_| true)
+        } else {
+            DropPolicy::evaluate(&self.drops, &settings.drop_name_blacklist)
+        }
     }
 
     pub fn mining_policy(&self, settings: &Settings, now: DateTime<Utc>) -> DropPolicy {
-        DropPolicy::for_targets(&self.drops, &settings.drop_name_blacklist, |drop| {
-            now < drop.ends_at && self.wanted_drop(drop, settings)
-        })
+        let game_selected = settings.selected(&self.game.name);
+        let is_target =
+            |drop: &Drop| now < drop.ends_at && self.wanted_drop(drop, settings, game_selected);
+        if let Some(folded) = settings.folded_blacklist() {
+            DropPolicy::for_targets_with_folded(&self.drops, folded, is_target)
+        } else {
+            DropPolicy::for_targets(&self.drops, &settings.drop_name_blacklist, is_target)
+        }
     }
 
-    fn wanted_drop(&self, drop: &Drop, settings: &Settings) -> bool {
+    fn wanted_drop(&self, drop: &Drop, settings: &Settings, game_selected: bool) -> bool {
         drop.benefits.iter().any(|benefit| {
             benefit.wanted(settings)
-                && (settings.selected(&self.game.name)
+                && (game_selected
                     || benefit.kind == "BADGE" && settings.auto_mine_badges
                     || benefit.kind == "EMOTE" && settings.auto_mine_emotes)
         })
@@ -499,7 +508,7 @@ impl Campaign {
             let end = self.ends_at.min(drop.ends_at);
             (start <= now
                 && now < end
-                && self.wanted_drop(drop, settings)
+                && self.wanted_drop(drop, settings, true)
                 && (settings.mining_priority_mode == MiningPriorityMode::EndingSoonest
                     || end - start <= Duration::hours(24)))
             .then_some(end)
@@ -591,14 +600,13 @@ impl Campaign {
         now: DateTime<Utc>,
         before: DateTime<Utc>,
     ) -> bool {
+        if !self.valid || now >= self.ends_at || self.starts_at >= before {
+            return false;
+        }
         let policy = self.mining_policy(settings, now);
-        self.valid
-            && now < self.ends_at
-            && self.starts_at < before
-            && self
-                .drops
-                .iter()
-                .any(|d| self.drop_eligible(d, &policy, now, before))
+        self.drops
+            .iter()
+            .any(|d| self.drop_eligible(d, &policy, now, before))
     }
 
     pub fn channel_eligible(&self, channel: &Channel, ignore_channel_status: bool) -> bool {
@@ -623,13 +631,13 @@ impl Campaign {
     }
 
     pub fn can_mine(&self, settings: &Settings, now: DateTime<Utc>) -> bool {
+        if !self.valid || !self.active(now) {
+            return false;
+        }
         let policy = self.mining_policy(settings, now);
-        self.active(now)
-            && self.valid
-            && self
-                .drops
-                .iter()
-                .any(|d| self.drop_eligible(d, &policy, now, now + Duration::nanoseconds(1)))
+        self.drops
+            .iter()
+            .any(|d| self.drop_eligible(d, &policy, now, now + Duration::nanoseconds(1)))
             && self.drops.iter().any(|d| {
                 policy.mineable.contains(&d.id) && d.benefits.iter().any(|b| b.wanted(settings))
             })

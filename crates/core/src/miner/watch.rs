@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use super::*;
 
 impl Mining {
@@ -322,14 +324,22 @@ impl Mining {
             self.manual = None;
             self.publish = true;
         }
-        let unbanned: Vec<_> = if settings.skip_banned_channels && self.manual.is_none() {
-            self.channels
+        let unbanned: Cow<'_, [Channel]> = if settings.skip_banned_channels
+            && self.manual.is_none()
+            && self
+                .channels
                 .iter()
-                .filter(|c| !self.is_banned(c.identity.id, now))
-                .cloned()
-                .collect()
+                .any(|c| self.is_banned(c.identity.id, now))
+        {
+            Cow::Owned(
+                self.channels
+                    .iter()
+                    .filter(|c| !self.is_banned(c.identity.id, now))
+                    .cloned()
+                    .collect(),
+            )
         } else {
-            self.channels.clone()
+            Cow::Borrowed(&self.channels)
         };
         let current = if settings.skip_banned_channels && self.manual.is_none() {
             self.watching.filter(|id| !self.is_banned(*id, now))

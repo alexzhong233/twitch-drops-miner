@@ -1951,4 +1951,53 @@ mod tests {
         assert_eq!(list[1].identity.id, 10);
         assert!(!list[1].followed);
     }
+
+    #[test]
+    fn select_channel_handles_large_watchlist_and_many_campaigns_fast() {
+        let now = Utc::now();
+        let games: Vec<String> = (0..108).map(|i| format!("Game {i}")).collect();
+        let settings = Settings::from_saved(json!({
+            "games_to_watch": games,
+            "drop_name_blacklist": ["ignored-item"]
+        }))
+        .unwrap();
+
+        let mut campaigns = Vec::with_capacity(100);
+        for i in 0..100 {
+            let mut campaign =
+                Campaign::parse(&campaign_json(&format!("c{i}")), &HashMap::new(), now).unwrap();
+            campaign.allowed_channels.clear();
+            campaign.game.id = 1000 + i as u64;
+            campaign.game.name = format!("Game {}", i % 108);
+            campaign.game.slug = format!("game-{}", i % 108);
+            if i < 80 {
+                campaign.starts_at = now - chrono::Duration::days(10);
+                campaign.ends_at = now - chrono::Duration::days(1);
+            }
+            campaigns.push(campaign);
+        }
+
+        let channels: Vec<Channel> = (0..200)
+            .map(|i| {
+                let mut ch = channel(10_000 + i as u64);
+                let game_idx = (i % 108) as u64;
+                ch.game.as_mut().unwrap().id = 1000 + game_idx;
+                ch.game.as_mut().unwrap().name = format!("Game {game_idx}");
+                ch.viewers = Some(5000 - i as u64);
+                ch
+            })
+            .collect();
+
+        let started = std::time::Instant::now();
+        let mut selected = None;
+        for _ in 0..20 {
+            selected = select_channel(&channels, &campaigns, &settings, now, selected, None);
+        }
+        let elapsed = started.elapsed();
+        assert!(selected.is_some());
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "20x select_channel took {elapsed:?}"
+        );
+    }
 }
