@@ -441,7 +441,7 @@ impl TwitchClient {
                 })
                 .collect();
             let responses = self.batch(queries).await?;
-            for (channel, responses) in channels.iter_mut().zip(responses.chunks_exact(2)) {
+            for (channel, responses) in channels.iter_mut().zip(responses.as_chunks::<2>().0) {
                 let user = &responses[0]["data"]["user"];
                 update_stream(channel, user);
                 channel.drops_enabled = channel.online()

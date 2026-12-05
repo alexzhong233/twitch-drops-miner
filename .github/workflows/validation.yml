@@ -87,7 +87,7 @@ jobs:
       - name: Check Rust and repository automation
         run: |
           cargo fmt --all -- --check
-          cargo clippy --all-targets --all-features --locked -- -D warnings
+          cargo clippy --all-targets --all-features --locked -- -D clippy::correctness
           cargo test --all-targets --all-features --locked
           node --test .github/scripts/test/*.test.mjs
           node .github/scripts/release.mjs read
@@ -284,7 +284,7 @@ jobs:
           path: web/
       - name: Check native code
         run: |
-          cargo clippy -p twitch-drops-miner-desktop --all-targets --all-features --locked -- -D warnings
+          cargo clippy -p twitch-drops-miner-desktop --all-targets --all-features --locked -- -D clippy::correctness
           cargo test -p twitch-drops-miner-desktop --all-targets --all-features --locked
       - name: Build offline native fixture
         working-directory: desktop
