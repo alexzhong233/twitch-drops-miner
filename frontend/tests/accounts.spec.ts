@@ -767,6 +767,7 @@ for (const width of [390, 1280]) {
     await page.getByRole('button', { name: 'Remove Sunkwi API key', exact: true }).click();
     await expect(key).toHaveAttribute('placeholder', 'Key will be removed on save');
     await save.click();
+    await expect(key).toHaveAttribute('placeholder', '');
     await expect(save).toBeDisabled();
     expect((await (await request.get('/api/connection')).json()).catalog_api_key_configured).toBe(
       false,
