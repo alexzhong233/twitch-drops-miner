@@ -858,6 +858,9 @@ label:has(> input[type='checkbox']:focus-visible) {
   .panel {
     @apply rounded-md border border-divider bg-surface;
   }
+  .panel-inset {
+    @apply rounded-md border border-divider bg-surface;
+  }
   .section-title {
     @apply text-[15px] font-semibold text-soft;
   }
@@ -906,6 +909,7 @@ label:has(> input[type='checkbox']:focus-visible) {
 }
 
 /* Frosted glass surfaces when a custom background is active. */
+/* Layer 1: top-level cards, sidebar, and standalone controls directly over the wallpaper. */
 [data-has-background='true'] .panel,
 [data-has-background='true'] .campaign-detail {
   background-color: color-mix(in srgb, var(--color-surface) var(--glass-panel-alpha), transparent);
@@ -913,14 +917,6 @@ label:has(> input[type='checkbox']:focus-visible) {
   box-shadow: var(--glass-shadow);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
-}
-/* List-mode campaign rows live inside a blurred .panel container; keep them transparent to avoid nested blur. */
-[data-has-background='true'] .campaign-list > .campaign-summary {
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
 }
 [data-has-background='true'] .app-sidebar {
   background-color: color-mix(
@@ -932,19 +928,41 @@ label:has(> input[type='checkbox']:focus-visible) {
   backdrop-filter: blur(20px) saturate(160%);
 }
 [data-has-background='true'] .field,
+[data-has-background='true'] .bg-field,
 [data-has-background='true'] .settings-tab.active {
   background-color: color-mix(in srgb, var(--color-field) var(--glass-field-alpha), transparent);
   -webkit-backdrop-filter: blur(16px) saturate(150%);
   backdrop-filter: blur(16px) saturate(150%);
 }
-[data-has-background='true'] .panel .bg-surface {
-  background-color: color-mix(in srgb, var(--color-surface) 75%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+/* Layer 2: inset lists, nested rows, and controls inside an already-frosted .panel (no nested backdrop-filter). */
+[data-has-background='true'] .panel-inset {
+  background-color: transparent;
+  border-color: var(--glass-border);
 }
+[data-has-background='true'] .campaign-list > .campaign-summary {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-has-background='true'] .panel .field,
+[data-has-background='true'] .panel .bg-field {
+  background-color: color-mix(in srgb, var(--color-field) 28%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-has-background='true'] .panel .up-next-header {
+  background-color: color-mix(in srgb, var(--color-surface) 78%, transparent);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+/* Layer 3: floating popovers and dialogs above the workspace. */
 [data-has-background='true'] .help-popover,
 [data-has-background='true'] .search-popover,
-[data-has-background='true'] .app-dialog {
+[data-has-background='true'] .app-dialog,
+[data-has-background='true'] .channel-picker,
+[data-has-background='true'] .campaign-popover {
   background-color: color-mix(in srgb, var(--color-raised) 76%, transparent);
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);

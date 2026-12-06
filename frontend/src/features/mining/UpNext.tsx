@@ -78,7 +78,7 @@ export default function UpNext({
           .join('\n');
         return (
           <div key={key} className="mx-4 border-b border-divider last:border-0">
-            <h3 className="sticky top-0 z-10 bg-surface">
+            <h3 className={expanded ? 'up-next-header sticky top-0 z-10 bg-surface' : undefined}>
               <button
                 type="button"
                 className="up-next-toggle group flex min-h-11 w-full cursor-pointer items-center gap-3 rounded py-1.5 text-start md:py-3"
