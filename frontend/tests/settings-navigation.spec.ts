@@ -114,6 +114,7 @@ for (const width of [390, 320]) {
       'Notifications',
       'Connection',
       'Dashboard access',
+      'Appearance',
       'Maintenance',
     ]);
     await expect(page.locator('#settings-account')).toBeHidden();

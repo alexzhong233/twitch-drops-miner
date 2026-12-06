@@ -146,7 +146,7 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
             {progress?.confirmed_at && (
               <ConfirmedTime
                 value={progress.confirmed_at}
-                className="text-right text-xs text-muted"
+                className="text-right text-xs text-subtle"
               />
             )}
             {data.manual_mode.active || data.manual_mode.pending_channel ? (

@@ -279,7 +279,7 @@ export default function Campaigns() {
             </nav>
           )}
           <div className="campaign-refresh flex items-center justify-self-end gap-3">
-            <p className="text-xs whitespace-nowrap text-muted">
+            <p className="text-xs whitespace-nowrap text-subtle">
               {t(shown === total ? 'campaign_count' : 'campaign_filtered_count', { shown, total })}
             </p>
             <InventoryRefreshButton />

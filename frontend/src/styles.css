@@ -12,8 +12,9 @@
   --color-text: #f4f4f5;
   --color-soft: #e4e4e7;
   --color-muted: #a1a1aa;
+  --color-subtle: #888888;
   --color-accent: #b4a5ed;
-  --color-base: #1c1c1e;
+  --color-sidebar: #1c1c1e;
   --color-nav: #202020;
   --color-nav-active: #2b2931;
   --color-selection: #565656;
@@ -36,8 +37,9 @@
   --color-text: #18181b;
   --color-soft: #27272a;
   --color-muted: #62626b;
+  --color-subtle: #62626b;
   --color-accent: #6d5bd0;
-  --color-base: #f4f4f6;
+  --color-sidebar: #f4f4f6;
   --color-nav: #ffffff;
   --color-nav-active: #e9e4f7;
   --color-selection: #c7c7d1;
@@ -97,7 +99,7 @@
   height: calc(100dvh - var(--safe-top) - var(--safe-bottom));
   overflow-y: auto;
   border-right: 1px solid var(--color-divider);
-  background: var(--color-base);
+  background: var(--color-sidebar);
 }
 .brand-row {
   min-height: 80px;
@@ -157,7 +159,7 @@
 .settings-navigation {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 20px;
+  gap: 8px 6px;
 }
 .settings-tab {
   display: inline-flex;
@@ -166,6 +168,10 @@
   min-height: 40px;
   padding: 8px 12px;
   border-radius: 4px;
+}
+.settings-navigation .settings-tab {
+  gap: 6px;
+  padding: 8px 10px;
 }
 @media (min-width: 1024px) and (max-height: 540px) {
   #priorities {
@@ -917,7 +923,11 @@ label:has(> input[type='checkbox']:focus-visible) {
   backdrop-filter: none;
 }
 [data-has-background='true'] .app-sidebar {
-  background-color: color-mix(in srgb, var(--color-base) var(--glass-sidebar-alpha), transparent);
+  background-color: color-mix(
+    in srgb,
+    var(--color-sidebar) var(--glass-sidebar-alpha),
+    transparent
+  );
   -webkit-backdrop-filter: blur(20px) saturate(160%);
   backdrop-filter: blur(20px) saturate(160%);
 }
