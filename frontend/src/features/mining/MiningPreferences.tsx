@@ -319,7 +319,10 @@ export default function MiningPreferences() {
                     ))}
                   </select>
                 </Field>
-                <Field label={t('preempt_buffer_minutes')} detail={t('preempt_buffer_minutes_help')}>
+                <Field
+                  label={t('preempt_buffer_minutes')}
+                  detail={t('preempt_buffer_minutes_help')}
+                >
                   <input
                     type="number"
                     className="field"

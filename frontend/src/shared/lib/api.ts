@@ -52,11 +52,7 @@ function toBase64(buffer: ArrayBuffer): string {
   }
   return btoa(binary);
 }
-export async function uploadBinary<T>(
-  path: string,
-  file: Blob,
-  signal?: AbortSignal,
-): Promise<T> {
+export async function uploadBinary<T>(path: string, file: Blob, signal?: AbortSignal): Promise<T> {
   if (isDesktop()) {
     const { desktopRequest } = await import('./desktop');
     const data_base64 = toBase64(await file.arrayBuffer());

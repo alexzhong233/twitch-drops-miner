@@ -78,9 +78,7 @@ export default function AccountSwitcher({ compact = false }: { compact?: boolean
           className="shrink-0 whitespace-nowrap rounded-full border border-divider px-2 py-0.5 text-[11px] font-medium"
           style={{ color: attention > 0 ? 'var(--color-status-warn)' : 'var(--color-muted)' }}
         >
-          {attention > 0
-            ? t('accounts_attention')
-            : t('accounts_active_count', { count: active })}
+          {attention > 0 ? t('accounts_attention') : t('accounts_active_count', { count: active })}
         </span>
       )}
     </>

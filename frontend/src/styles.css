@@ -46,6 +46,11 @@
   --color-status-ok: #15803d;
   --color-status-warn: #b45309;
   --color-status-error: #b91c1c;
+  --glass-panel-alpha: 52%;
+  --glass-sidebar-alpha: 58%;
+  --glass-field-alpha: 56%;
+  --glass-border: color-mix(in srgb, #ffffff 65%, var(--color-divider));
+  --glass-shadow: 0 4px 20px rgb(15 23 42 / 0.08);
 }
 
 :root {
@@ -53,6 +58,11 @@
   --safe-right: env(safe-area-inset-right, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
+  --glass-panel-alpha: 58%;
+  --glass-sidebar-alpha: 64%;
+  --glass-field-alpha: 56%;
+  --glass-border: color-mix(in srgb, var(--color-divider) 70%, transparent);
+  --glass-shadow: 0 4px 20px rgb(0 0 0 / 0.24);
 }
 .app-backdrop {
   position: fixed;
@@ -892,19 +902,47 @@ label:has(> input[type='checkbox']:focus-visible) {
 /* Frosted glass surfaces when a custom background is active. */
 [data-has-background='true'] .panel,
 [data-has-background='true'] .campaign-detail {
-  background-color: color-mix(in srgb, var(--color-surface) 78%, transparent);
+  background-color: color-mix(in srgb, var(--color-surface) var(--glass-panel-alpha), transparent);
+  border-color: var(--glass-border);
+  box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
+/* List-mode campaign rows live inside a blurred .panel container; keep them transparent to avoid nested blur. */
+[data-has-background='true'] .campaign-list > .campaign-summary {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 [data-has-background='true'] .app-sidebar {
-  background-color: color-mix(in srgb, var(--color-base) 78%, transparent);
+  background-color: color-mix(in srgb, var(--color-base) var(--glass-sidebar-alpha), transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
 }
-[data-has-background='true'] :is(.panel, .app-sidebar, .campaign-detail) {
+[data-has-background='true'] .field,
+[data-has-background='true'] .settings-tab.active {
+  background-color: color-mix(in srgb, var(--color-field) var(--glass-field-alpha), transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(150%);
+  backdrop-filter: blur(16px) saturate(150%);
+}
+[data-has-background='true'] .panel .bg-surface {
+  background-color: color-mix(in srgb, var(--color-surface) 75%, transparent);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
 }
+[data-has-background='true'] .help-popover,
+[data-has-background='true'] .search-popover,
+[data-has-background='true'] .app-dialog {
+  background-color: color-mix(in srgb, var(--color-raised) 76%, transparent);
+  -webkit-backdrop-filter: blur(20px) saturate(160%);
+  backdrop-filter: blur(20px) saturate(160%);
+}
 @media (max-width: 1023px) {
   [data-has-background='true'] .primary-nav {
-    background-color: color-mix(in srgb, var(--color-nav) 78%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
+    background-color: color-mix(in srgb, var(--color-nav) var(--glass-sidebar-alpha), transparent);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    backdrop-filter: blur(20px) saturate(160%);
   }
 }

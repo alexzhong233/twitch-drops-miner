@@ -27,7 +27,8 @@ export function GamePriorities({
 }) {
   const t = useT();
   const gameKey = (name: string) => gameKeys?.[name] ?? name.toLowerCase();
-  const isPriority = (game: string) => priorityGames.some((item) => gameKey(item) === gameKey(game));
+  const isPriority = (game: string) =>
+    priorityGames.some((item) => gameKey(item) === gameKey(game));
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{
     game: string;

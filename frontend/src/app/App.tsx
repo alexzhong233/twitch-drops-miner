@@ -265,10 +265,7 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
               <Routes>
                 <Route path="/" element={<Mining upNext={upNext} />} />
                 <Route path="/campaigns" element={<Campaigns />} />
-                <Route
-                  path="/history"
-                  element={<Navigate to="/campaigns?tab=history" replace />}
-                />
+                <Route path="/history" element={<Navigate to="/campaigns?tab=history" replace />} />
                 <Route path="/activity" element={<Activity />} />
                 <Route
                   path="/settings"
