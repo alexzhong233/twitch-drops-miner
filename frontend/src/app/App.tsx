@@ -122,7 +122,7 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
           <NavLink
             to="/"
             aria-label="Drops Miner"
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-semibold tracking-tight"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-base font-semibold tracking-tight text-text"
           >
             <img
               src={logo}
@@ -341,20 +341,17 @@ export default function App() {
       </I18n>
     );
   return (
-    <>
-      <div className="app-backdrop" aria-hidden="true" />
-      <AccountsProvider>
-        <DesktopUpdateProvider>
-          <AccountShell
-            auth={auth}
-            onLogout={async () => {
-              await request('/api/auth/logout', {});
-              await refresh();
-            }}
-          />
-        </DesktopUpdateProvider>
-      </AccountsProvider>
-    </>
+    <AccountsProvider>
+      <DesktopUpdateProvider>
+        <AccountShell
+          auth={auth}
+          onLogout={async () => {
+            await request('/api/auth/logout', {});
+            await refresh();
+          }}
+        />
+      </DesktopUpdateProvider>
+    </AccountsProvider>
   );
 }
 

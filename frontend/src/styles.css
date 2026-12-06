@@ -58,7 +58,13 @@
   position: fixed;
   inset: 0;
   z-index: 0;
+  overflow: hidden;
   pointer-events: none;
+}
+.app-backdrop::before {
+  content: '';
+  position: absolute;
+  inset: calc(var(--app-bg-blur, 0px) * -2 - 4px);
   background-image: var(--app-bg-image, none);
   background-position: center;
   background-repeat: no-repeat;
@@ -227,6 +233,8 @@ dialog .help-popover {
   overflow-y: auto;
 }
 .login-page {
+  position: relative;
+  z-index: 1;
   padding: max(24px, var(--safe-top)) max(24px, var(--safe-right)) max(24px, var(--safe-bottom))
     max(24px, var(--safe-left));
 }
@@ -889,10 +897,14 @@ label:has(> input[type='checkbox']:focus-visible) {
 [data-has-background='true'] .app-sidebar {
   background-color: color-mix(in srgb, var(--color-base) 78%, transparent);
 }
-[data-has-background='true'] .primary-nav {
-  background-color: color-mix(in srgb, var(--color-nav) 78%, transparent);
-}
-[data-has-background='true'] :is(.panel, .app-sidebar, .primary-nav, .campaign-detail) {
+[data-has-background='true'] :is(.panel, .app-sidebar, .campaign-detail) {
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
+}
+@media (max-width: 1023px) {
+  [data-has-background='true'] .primary-nav {
+    background-color: color-mix(in srgb, var(--color-nav) 78%, transparent);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+  }
 }

@@ -279,7 +279,12 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <Context value={value}>{children}</Context>;
+  return (
+    <Context value={value}>
+      <div className="app-backdrop" aria-hidden="true" />
+      {children}
+    </Context>
+  );
 }
 
 export function useAppearance(): AppearanceContextValue {
