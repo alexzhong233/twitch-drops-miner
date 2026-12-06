@@ -236,6 +236,7 @@ impl Mining {
             priority: active
                 .map(|(campaign, _)| campaign.priority_context(settings, now))
                 .unwrap_or_default(),
+            deferred_priority_game: self.deferred_priority_game.clone(),
             pause_reason: settings.pause_reason(now),
             paused_until: settings.mining_paused_until.filter(|until| now < *until),
         };

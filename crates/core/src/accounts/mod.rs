@@ -12,6 +12,7 @@ pub use store::{Connection, PRIMARY, valid_id};
 
 use crate::{
     app::{Application, CommandRequest, Notification},
+    appearance::AppearanceStore,
     config::Settings,
     dto::MiningState,
     notifications::{Telegram, Webhook},
@@ -98,6 +99,7 @@ struct Entry {
 /// Owns account runtimes; selecting a view never changes which runtimes are active.
 pub struct AccountManager {
     pub primary: Arc<Application>,
+    pub appearance: Arc<AppearanceStore>,
     pub shutdown: CancellationToken,
     pub notifications: broadcast::Sender<Notification>,
     pub(crate) telegram: Arc<Telegram>,
@@ -123,6 +125,7 @@ impl AccountManager {
     pub fn open(directory: PathBuf) -> anyhow::Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
         let data = Arc::new(DataDirectory::open(directory)?);
         let registry = Registry::load(&data.path)?;
+        let appearance = Arc::new(AppearanceStore::open(&data.path)?);
         let legacy = data.settings();
         // Without the shared file, unreadable legacy proxy settings cannot safely become defaults.
         let (settings, primary_failed) = match legacy {
@@ -199,6 +202,7 @@ impl AccountManager {
         );
         let manager = Arc::new(Self {
             primary,
+            appearance,
             shutdown,
             network,
             notifications: broadcast::channel(64).0,

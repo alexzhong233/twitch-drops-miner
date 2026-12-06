@@ -5,7 +5,7 @@ import { isDesktop } from '../shared/lib/platform';
 import { DesktopStartupError, DesktopStatus } from '../features/settings/Desktop';
 import { Icon } from '@mdi/react';
 import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { Navigate, Route, Routes, useLocation, useNavigate, useNavigationType } from 'react-router';
 import {
   mdiPlayCircleOutline,
@@ -15,28 +15,36 @@ import {
   mdiCogOutline,
   mdiLogout,
   mdiGithub,
+  mdiWeatherNight,
+  mdiWeatherSunny,
 } from '@mdi/js';
 import type { AuthStatus } from '../shared/lib/types';
 import { request } from '../shared/lib/api';
 import { I18n, useLocale, useT } from '../shared/lib/i18n';
+import { useAppearance } from '../shared/lib/appearance';
 import { MinerProvider, useMiner } from './MinerProvider';
 import { miningTitle } from './title';
 import { Button, Empty, Notice, IconButton } from '../shared/ui/index';
 import Mining from '../features/mining/Mining';
 import { useUpNextState } from '../features/mining/UpNext';
-import Campaigns from '../features/campaigns/Campaigns';
-import Activity from '../features/activity/Activity';
-import Settings from '../features/settings/Settings';
 import AccountSwitcher from '../features/account/AccountSwitcher';
 import { AccountsProvider, useAccounts } from './accounts';
 import { clearAutosaveDrafts } from './useAutosave';
-import Login from '../features/settings/Login';
 import logo from '../assets/twitch-drops-miner-logo.svg?no-inline';
+const Campaigns = lazy(() => import('../features/campaigns/Campaigns'));
+const Activity = lazy(() => import('../features/activity/Activity'));
+const Settings = lazy(() => import('../features/settings/Settings'));
+const Login = lazy(() => import('../features/settings/Login'));
 function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<void> }) {
   const { data, connected, incompatible, autosave } = useMiner();
   const accounts = useAccounts();
   const viewed = accounts.overview?.accounts.find((account) => account.id === accounts.selected);
   const upNext = useUpNextState(data);
+  const appearance = useAppearance();
+  const syncAppearance = appearance.sync;
+  useEffect(() => {
+    void syncAppearance().catch(() => {});
+  }, [syncAppearance]);
   useEffect(() => {
     if (connected) {
       const frame = requestAnimationFrame(accounts.restoreView);
@@ -164,6 +172,18 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
             >
               {locale === 'zh-CN' ? 'EN' : '中'}
             </button>
+            <button
+              type="button"
+              className="icon-button hidden size-11 shrink-0 lg:inline-flex"
+              aria-label={t('toggle_theme')}
+              title={t('toggle_theme')}
+              onClick={() => void appearance.toggleTheme()}
+            >
+              <Icon
+                path={appearance.resolvedTheme === 'dark' ? mdiWeatherSunny : mdiWeatherNight}
+                className="mdi-icon"
+              />
+            </button>
             {isDesktop() && <DesktopUpdateLink />}
           </div>
           <div className="hidden lg:block">
@@ -241,28 +261,33 @@ function Shell({ auth, onLogout }: { auth: AuthStatus; onLogout: () => Promise<v
               </Link>
             </Empty>
           ) : (
-            <Routes>
-              <Route path="/" element={<Mining upNext={upNext} />} />
-              <Route path="/campaigns" element={<Campaigns />} />
-              <Route path="/history" element={<Navigate to="/campaigns?tab=history" replace />} />
-              <Route path="/activity" element={<Activity />} />
-              <Route
-                path="/settings"
-                element={
-                  location.hash === '#mining' ? (
-                    <Navigate
-                      to={preferencesPath}
-                      state={{ preferencesFromSettings: true }}
-                      replace
-                    />
-                  ) : (
-                    <Settings auth={auth} />
-                  )
-                }
-              />
-              <Route path="/login" element={<Navigate to="/" replace />} />
-              <Route path="*" element={<Empty title={t('not_found')} />} />
-            </Routes>
+            <Suspense fallback={<Empty title={t('loading')} />}>
+              <Routes>
+                <Route path="/" element={<Mining upNext={upNext} />} />
+                <Route path="/campaigns" element={<Campaigns />} />
+                <Route
+                  path="/history"
+                  element={<Navigate to="/campaigns?tab=history" replace />}
+                />
+                <Route path="/activity" element={<Activity />} />
+                <Route
+                  path="/settings"
+                  element={
+                    location.hash === '#mining' ? (
+                      <Navigate
+                        to={preferencesPath}
+                        state={{ preferencesFromSettings: true }}
+                        replace
+                      />
+                    ) : (
+                      <Settings auth={auth} />
+                    )
+                  }
+                />
+                <Route path="/login" element={<Navigate to="/" replace />} />
+                <Route path="*" element={<Empty title={t('not_found')} />} />
+              </Routes>
+            </Suspense>
           )}
         </div>
       </main>
@@ -299,26 +324,37 @@ export default function App() {
     };
   }, []);
   if (!auth && error)
-    return isDesktop() ? <DesktopStartupError /> : <Login onLogin={refresh} statusError />;
+    return isDesktop() ? (
+      <DesktopStartupError />
+    ) : (
+      <Suspense fallback={<Empty title={t('loading')} />}>
+        <Login onLogin={refresh} statusError />
+      </Suspense>
+    );
   if (!auth) return <Empty title={t('loading')} />;
   if (!auth.authenticated)
     return (
       <I18n messages={{ gui: { auth: auth.translations ?? {} } }}>
-        <Login onLogin={refresh} />
+        <Suspense fallback={<Empty title={t('loading')} />}>
+          <Login onLogin={refresh} />
+        </Suspense>
       </I18n>
     );
   return (
-    <AccountsProvider>
-      <DesktopUpdateProvider>
-        <AccountShell
-          auth={auth}
-          onLogout={async () => {
-            await request('/api/auth/logout', {});
-            await refresh();
-          }}
-        />
-      </DesktopUpdateProvider>
-    </AccountsProvider>
+    <>
+      <div className="app-backdrop" aria-hidden="true" />
+      <AccountsProvider>
+        <DesktopUpdateProvider>
+          <AccountShell
+            auth={auth}
+            onLogout={async () => {
+              await request('/api/auth/logout', {});
+              await refresh();
+            }}
+          />
+        </DesktopUpdateProvider>
+      </AccountsProvider>
+    </>
   );
 }
 

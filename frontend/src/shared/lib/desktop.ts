@@ -38,6 +38,8 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
     '/api/telegram/bot': 'telegram_bot',
     '/api/webhook': 'webhook',
     '/api/history/stats': 'history_stats',
+    '/api/appearance': 'appearance',
+    '/api/appearance/background': 'read_background',
   };
   const writes: Record<string, string> = {
     '/api/settings': 'save_settings',
@@ -54,6 +56,11 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
     '/api/twitch/logout': 'logout',
     '/api/oauth/confirm': 'confirm_oauth',
     '/api/mode/exit-manual': 'exit_manual',
+    '/api/appearance': 'save_appearance',
+    '/api/appearance/background': 'upload_background',
+  };
+  const deletes: Record<string, string> = {
+    '/api/appearance/background': 'delete_background',
   };
   if (method === 'GET' && url.pathname === '/api/history') {
     const value: Record<string, string | number> = {};
@@ -69,7 +76,13 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
     return { kind: 'history', value };
   }
   const kind =
-    method === 'GET' ? reads[url.pathname] : method === 'POST' ? writes[url.pathname] : undefined;
+    method === 'GET'
+      ? reads[url.pathname]
+      : method === 'POST'
+        ? writes[url.pathname]
+        : method === 'DELETE'
+          ? deletes[url.pathname]
+          : undefined;
   if (!kind) throw new ApiError(404, 'request_failed');
   return {
     kind,
@@ -81,6 +94,8 @@ export function nativeRequest(path: string, data: unknown, method: string): Nati
       'games',
       'search_channels',
       'verify_proxy',
+      'save_appearance',
+      'upload_background',
     ].includes(kind)
       ? { value: data }
       : {}),

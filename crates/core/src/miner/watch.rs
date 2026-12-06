@@ -346,7 +346,15 @@ impl Mining {
         } else {
             self.watching
         };
-        let mut next = select_channel(
+        let previous_priority = current
+            .and_then(|id| {
+                self.channels
+                    .iter()
+                    .find(|channel| channel.identity.id == id)
+            })
+            .map(|channel| channel_mining_priority(channel, &self.campaigns, settings, now))
+            .unwrap_or(MiningPriority::Unavailable);
+        let mut decision = select_channel_decision(
             &unbanned,
             &self.campaigns,
             settings,
@@ -355,7 +363,11 @@ impl Mining {
             self.manual.map(|manual| manual.channel),
         );
         self.avoided.retain(|_, until| Instant::now() < *until);
-        if self.manual.is_none() && next.is_some_and(|id| self.avoided.contains_key(&id)) {
+        if self.manual.is_none()
+            && decision
+                .channel
+                .is_some_and(|id| self.avoided.contains_key(&id))
+        {
             // Keep a failing stream only when no other eligible stream exists.
             let others: Vec<_> = unbanned
                 .iter()
@@ -363,9 +375,73 @@ impl Mining {
                 .cloned()
                 .collect();
             let current = current.filter(|id| !self.avoided.contains_key(id));
-            next = select_channel(&others, &self.campaigns, settings, now, current, None).or(next);
+            let mut fallback =
+                select_channel_decision(&others, &self.campaigns, settings, now, current, None);
+            if fallback.channel.is_none() {
+                fallback.channel = decision.channel;
+            }
+            decision = fallback;
         }
+        let next = decision.channel;
+        let deferred = decision.deferred_priority_game;
+        if !paused
+            && deferred != self.deferred_priority_game
+            && let Some(game) = &deferred
+        {
+            let current_name = current
+                .and_then(|id| {
+                    self.channels
+                        .iter()
+                        .find(|channel| channel.identity.id == id)
+                })
+                .map(|channel| channel.identity.name.as_str())
+                .unwrap_or("");
+            let mut event = crate::app::activity::ActivityEvent::new(
+                "gui.redesign.activity_priority_deferred",
+                crate::app::activity::Category::Mining,
+                crate::app::activity::Severity::Info,
+                &[("game", game), ("current", current_name)],
+            );
+            event.channel_id = current;
+            self.app.record_activity(event).await;
+        }
+        self.deferred_priority_game = deferred;
         if next != self.watching {
+            let preempted = if !paused
+                && self.manual.is_none()
+                && previous_priority != MiningPriority::Unavailable
+            {
+                next.and_then(|id| {
+                    self.channels
+                        .iter()
+                        .find(|channel| channel.identity.id == id)
+                })
+                .and_then(|channel| {
+                    let priority = channel_mining_priority(channel, &self.campaigns, settings, now);
+                    if matches!(priority, MiningPriority::Priority(_))
+                        && priority < previous_priority
+                    {
+                        self.campaigns
+                            .iter()
+                            .filter(|campaign| {
+                                campaign.can_mine(settings, now)
+                                    && campaign.matches_channel(channel)
+                            })
+                            .min_by_key(|campaign| campaign.mining_priority(settings, now))
+                            .map(|campaign| {
+                                (
+                                    campaign.game.name.clone(),
+                                    channel.identity.name.clone(),
+                                    channel.identity.id,
+                                )
+                            })
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             self.cancel_watch();
             self.playback = None;
             self.next_playback = Instant::now();
@@ -390,6 +466,16 @@ impl Mining {
                     &[("channel", &channel.identity.name)],
                 );
                 event.channel_id = Some(channel.identity.id);
+                self.app.record_activity(event).await;
+            }
+            if let Some((game, channel_name, channel_id)) = preempted {
+                let mut event = crate::app::activity::ActivityEvent::new(
+                    "gui.redesign.activity_priority_preempt",
+                    crate::app::activity::Category::Mining,
+                    crate::app::activity::Severity::Info,
+                    &[("game", &game), ("channel", &channel_name)],
+                );
+                event.channel_id = Some(channel_id);
                 self.app.record_activity(event).await;
             }
         }

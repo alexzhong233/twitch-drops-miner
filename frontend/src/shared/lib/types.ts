@@ -100,6 +100,9 @@ export interface Settings {
   game_metadata: GameMetadata[];
   revision?: string;
   games_to_watch: string[];
+  priority_games?: string[];
+  priority_probe_interval_seconds?: number;
+  preempt_buffer_minutes?: number;
   mining_paused: boolean;
   mining_paused_until?: string | null;
   mining_hours?: MiningHours;
@@ -227,6 +230,7 @@ export interface Snapshot {
     priority: PriorityContext;
     pause_reason?: 'manual' | 'timed' | 'schedule';
     paused_until?: string | null;
+    deferred_priority_game?: string | null;
   };
   protocol: number;
   instance: string;
@@ -326,7 +330,13 @@ export type Eligibility =
   | 'unselected'
   | 'awaiting_confirmation';
 export interface PriorityContext {
-  reason: 'saved_order' | 'short_event' | 'ending_soonest' | 'automatic_reward' | 'not_selected';
+  reason:
+    | 'saved_order'
+    | 'short_event'
+    | 'ending_soonest'
+    | 'automatic_reward'
+    | 'not_selected'
+    | 'high_priority';
   deadline: string | null;
   target_ids: string[];
 }

@@ -5,6 +5,7 @@ import { useSearchParams } from 'react-router';
 import {
   mdiArrowDown,
   mdiFilterOutline,
+  mdiFilterOffOutline,
   mdiAlertCircleOutline,
   mdiDockRight,
   mdiCheck,
@@ -28,6 +29,16 @@ export default function Activity() {
     value && (key === 'q' || value !== 'all') ? next.set(key, value) : next.delete(key);
     setParams(next, { replace: true });
   }
+  function clearFilters() {
+    const next = new URLSearchParams(params);
+    for (const key of ['q', 'category', 'severity']) next.delete(key);
+    setParams(next, { replace: true });
+  }
+  const activeFilters = [
+    category !== 'all' ? t(`activity_${category}`) : null,
+    severity !== 'all' ? t(`activity_${severity}`) : null,
+    search ? `${t('search_activity')}: ${search}` : null,
+  ].filter(Boolean);
   const [following, setFollowing] = useState(true);
   const ref = useRef<HTMLDivElement>(null);
   const events = (data?.activity ?? []).filter(
@@ -53,7 +64,7 @@ export default function Activity() {
           />
         </div>
         <div
-          className="icon-button"
+          className={`icon-button${category !== 'all' ? ' text-accent' : ''}`}
           title={`${t('activity_category')}: ${t(`activity_${category}`)}`}
         >
           <Icon path={mdiFilterOutline} className="mdi-icon pointer-events-none" />
@@ -71,7 +82,7 @@ export default function Activity() {
           </select>
         </div>
         <div
-          className="icon-button"
+          className={`icon-button${severity !== 'all' ? ' text-accent' : ''}`}
           title={`${t('activity_severity')}: ${t(`activity_${severity}`)}`}
         >
           <Icon path={mdiAlertCircleOutline} className="mdi-icon pointer-events-none" />
@@ -95,6 +106,21 @@ export default function Activity() {
           onClick={() => setFollowing(true)}
         />
       </div>
+      {!!activeFilters.length && (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted">
+          <span className="muted">
+            {t('gui.redesign.filters')}: {activeFilters.join(' · ')}
+          </span>
+          <button
+            type="button"
+            className="button min-h-6 px-2 py-0.5 text-xs"
+            onClick={clearFilters}
+          >
+            <Icon path={mdiFilterOffOutline} className="mdi-icon size-3.5" />
+            {t('clear_filters')}
+          </button>
+        </div>
+      )}
       <div
         ref={ref}
         id="activity-list"

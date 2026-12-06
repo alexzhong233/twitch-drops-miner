@@ -155,6 +155,8 @@ pub(crate) struct SettingsIndex {
 struct CompiledSettingsIndex {
     games_source: Vec<String>,
     games: HashMap<String, usize>,
+    priority_source: Vec<String>,
+    priority: HashSet<String>,
     blacklist_source: Vec<String>,
     blacklist_folded: Vec<(String, String)>,
 }
@@ -169,6 +171,8 @@ impl PartialEq for SettingsIndex {
 #[serde(default)]
 pub struct Settings {
     pub games_to_watch: Vec<String>,
+    #[serde(default)]
+    pub priority_games: Vec<String>,
     pub game_metadata: Vec<GameMetadata>,
     pub mining_paused: bool,
     pub mining_paused_until: Option<DateTime<Utc>>,
@@ -182,6 +186,8 @@ pub struct Settings {
     pub show_progress_countdown: bool,
     pub progress_time_format: ProgressTimeFormat,
     pub mining_priority_mode: MiningPriorityMode,
+    pub priority_probe_interval_seconds: u32,
+    pub preempt_buffer_minutes: u32,
     pub auto_mine_badges: bool,
     pub auto_mine_emotes: bool,
     pub drop_name_blacklist: Vec<String>,
@@ -199,6 +205,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             games_to_watch: vec![],
+            priority_games: vec![],
             game_metadata: vec![],
             mining_paused: false,
             mining_paused_until: None,
@@ -212,6 +219,8 @@ impl Default for Settings {
             show_progress_countdown: false,
             progress_time_format: ProgressTimeFormat::Minutes,
             mining_priority_mode: MiningPriorityMode::Manual,
+            priority_probe_interval_seconds: 120,
+            preempt_buffer_minutes: 15,
             auto_mine_badges: false,
             auto_mine_emotes: false,
             drop_name_blacklist: vec![],
@@ -243,6 +252,7 @@ impl Settings {
 
     fn normalize(&mut self) -> Result<(), InvalidSettings> {
         self.games_to_watch = normalize_names(&self.games_to_watch);
+        self.priority_games = normalize_names(&self.priority_games);
         self.drop_name_blacklist = normalize_names(&self.drop_name_blacklist);
         self.inventory_filters.game_name_search =
             normalize_names(&self.inventory_filters.game_name_search);
@@ -251,12 +261,17 @@ impl Settings {
         self.mining_hours.end = self.mining_hours.end.trim().to_owned();
         if !(1..=6).contains(&self.connection_quality)
             || !(1..=1440).contains(&self.minimum_refresh_interval_minutes)
+            || !(self.priority_probe_interval_seconds == 0
+                || (60..=3600).contains(&self.priority_probe_interval_seconds))
+            || self.preempt_buffer_minutes > 240
             || !self.mining_hours.valid()
             || self.games_to_watch.len() > 1000
+            || self.priority_games.len() > 1000
             || self.drop_name_blacklist.len() > 1000
             || self
                 .games_to_watch
                 .iter()
+                .chain(&self.priority_games)
                 .chain(&self.drop_name_blacklist)
                 .any(|name| name.len() > 1024)
             || self.proxy.len() > 4096
@@ -266,6 +281,8 @@ impl Settings {
             return Err(InvalidSettings);
         }
         let selected: HashSet<_> = self.games_to_watch.iter().map(|name| fold(name)).collect();
+        self.priority_games
+            .retain(|name| selected.contains(&fold(name)));
         let mut seen = HashSet::new();
         self.game_metadata.retain(|game| {
             let key = fold(&game.name);
@@ -290,6 +307,8 @@ impl Settings {
         for (priority, game) in self.games_to_watch.iter().enumerate() {
             games.entry(fold(game)).or_insert(priority);
         }
+        let priority_source = self.priority_games.clone();
+        let priority = self.priority_games.iter().map(|name| fold(name)).collect();
         let blacklist_folded = self
             .drop_name_blacklist
             .iter()
@@ -300,6 +319,8 @@ impl Settings {
             compiled: Some(Arc::new(CompiledSettingsIndex {
                 games_source: self.games_to_watch.clone(),
                 games,
+                priority_source,
+                priority,
                 blacklist_source: self.drop_name_blacklist.clone(),
                 blacklist_folded,
             })),
@@ -374,6 +395,21 @@ impl Settings {
             return compiled.games.contains_key(&name);
         }
         self.games_to_watch.iter().any(|game| fold(game) == name)
+    }
+
+    pub fn is_priority_game(&self, name: &str) -> bool {
+        if self.priority_games.is_empty() {
+            return false;
+        }
+        let name = fold(name);
+        if let Some(compiled) = &self.index.compiled
+            && compiled.priority_source == self.priority_games
+            && compiled.games_source == self.games_to_watch
+        {
+            return compiled.priority.contains(&name) && compiled.games.contains_key(&name);
+        }
+        self.games_to_watch.iter().any(|game| fold(game) == name)
+            && self.priority_games.iter().any(|game| fold(game) == name)
     }
 
     pub fn game_priority(&self, name: Option<&str>) -> usize {
@@ -550,6 +586,92 @@ mod tests {
                     .is_err()
             );
             assert!(Settings::from_saved(json!({"mining_priority_mode":invalid})).is_err());
+        }
+    }
+
+    #[test]
+    fn priority_games_normalize_prune_and_match_folded_names() {
+        let settings = Settings::from_saved(json!({
+            "games_to_watch": ["Rust", "Apex Legends", "Straße"],
+            "priority_games": [" rust ", "RUST", "Unknown", "STRASSE", ""]
+        }))
+        .unwrap();
+        assert_eq!(settings.priority_games, ["rust", "STRASSE"]);
+        assert!(settings.is_priority_game("RUST"));
+        assert!(settings.is_priority_game("Straße"));
+        assert!(!settings.is_priority_game("Apex Legends"));
+        assert!(!settings.is_priority_game("Unknown"));
+        assert_eq!(settings.game_priority(Some("Rust")), 0);
+
+        let restored = Settings::from_saved(serde_json::to_value(&settings).unwrap()).unwrap();
+        assert_eq!(restored.priority_games, settings.priority_games);
+        assert!(restored.is_priority_game("rust"));
+
+        let pruned = settings
+            .patched(&json!({"games_to_watch": ["Apex Legends"]}))
+            .unwrap();
+        assert!(pruned.priority_games.is_empty());
+        assert!(!pruned.is_priority_game("Straße"));
+
+        let selected = pruned
+            .patched(&json!({
+                "games_to_watch": ["Rust", "Apex Legends"],
+                "priority_games": [" APEX LEGENDS ", "unknown", "apex legends"]
+            }))
+            .unwrap();
+        assert_eq!(selected.priority_games, ["APEX LEGENDS"]);
+        assert!(selected.is_priority_game("apex legends"));
+        assert!(!selected.is_priority_game("unknown"));
+
+        // In-place mutation must not read a stale cached priority set.
+        let mut mutated = selected;
+        mutated.games_to_watch = vec!["Rust".into()];
+        assert!(!mutated.is_priority_game("Apex Legends"));
+        mutated.games_to_watch = vec!["Apex Legends".into()];
+        assert!(mutated.is_priority_game("apex legends"));
+    }
+
+    #[test]
+    fn priority_probe_and_preempt_buffer_defaults_and_validate_bounds() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.priority_probe_interval_seconds, 120);
+        assert_eq!(defaults.preempt_buffer_minutes, 15);
+        let old = Settings::from_saved(json!({"games_to_watch": ["Rust"]})).unwrap();
+        assert_eq!(old.priority_probe_interval_seconds, 120);
+        assert_eq!(old.preempt_buffer_minutes, 15);
+        assert!(old.priority_games.is_empty());
+
+        for seconds in [0, 60, 120, 300, 3600] {
+            let settings = old
+                .patched(&json!({"priority_probe_interval_seconds": seconds}))
+                .unwrap();
+            assert_eq!(settings.priority_probe_interval_seconds, seconds);
+            let restored = Settings::from_saved(serde_json::to_value(settings).unwrap()).unwrap();
+            assert_eq!(restored.priority_probe_interval_seconds, seconds);
+        }
+        for minutes in [0, 15, 240] {
+            let settings = old
+                .patched(&json!({"preempt_buffer_minutes": minutes}))
+                .unwrap();
+            assert_eq!(settings.preempt_buffer_minutes, minutes);
+            let restored = Settings::from_saved(serde_json::to_value(settings).unwrap()).unwrap();
+            assert_eq!(restored.preempt_buffer_minutes, minutes);
+        }
+        for invalid in [json!(1), json!(59), json!(3601), json!(-1), json!("120")] {
+            assert!(
+                old.patched(&json!({"priority_probe_interval_seconds": invalid}))
+                    .is_err()
+            );
+            assert!(
+                Settings::from_saved(json!({"priority_probe_interval_seconds": invalid})).is_err()
+            );
+        }
+        for invalid in [json!(241), json!(-1), json!("15")] {
+            assert!(
+                old.patched(&json!({"preempt_buffer_minutes": invalid}))
+                    .is_err()
+            );
+            assert!(Settings::from_saved(json!({"preempt_buffer_minutes": invalid})).is_err());
         }
     }
 

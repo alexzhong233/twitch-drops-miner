@@ -1,5 +1,6 @@
 pub mod accounts;
 pub mod app;
+pub mod appearance;
 pub mod config;
 pub mod domain;
 pub mod dto;

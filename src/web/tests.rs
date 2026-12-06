@@ -70,6 +70,39 @@ impl TestApp {
             to_bytes(body, 4 * 1024 * 1024).await.unwrap().to_vec(),
         )
     }
+    async fn call_bytes(
+        &self,
+        method: Method,
+        path: &str,
+        body: Vec<u8>,
+        content_type: &str,
+        cookie: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, http::HeaderMap, Vec<u8>) {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "localhost:8080")
+            .header("content-type", content_type);
+        if !cookie.is_empty() {
+            builder = builder.header(header::COOKIE, format!("tdm_session={cookie}"));
+        }
+        for (key, value) in headers {
+            builder = builder.header(*key, *value);
+        }
+        let response = self
+            .router
+            .clone()
+            .oneshot(builder.body(Body::from(body)).unwrap())
+            .await
+            .unwrap();
+        let (parts, body) = response.into_parts();
+        (
+            parts.status,
+            parts.headers,
+            to_bytes(body, 4 * 1024 * 1024).await.unwrap().to_vec(),
+        )
+    }
     async fn enable(&self) -> String {
         let (status,headers,_) = self.call(Method::POST,"/api/auth/settings",json!({"action":"enable","password":"test password","confirm_password":"test password"}),"",&[("x-tdm-request","1")]).await;
         assert_eq!(status, StatusCode::OK);
@@ -527,6 +560,8 @@ async fn public_assets_and_spa_allowlist_preserve_private_api_boundaries() {
         "/api/campaigns",
         "/api/console",
         "/api/settings",
+        "/api/appearance",
+        "/api/appearance/background",
         "/api/version",
         "/api/history",
         "/api/history/stats",
@@ -539,6 +574,8 @@ async fn public_assets_and_spa_allowlist_preserve_private_api_boundaries() {
     for path in [
         "/api/reload",
         "/api/cache/clear",
+        "/api/appearance",
+        "/api/appearance/background",
         "/api/telegram",
         "/api/telegram/test",
         "/api/close",
@@ -1244,6 +1281,231 @@ async fn both_socket_transports_enforce_origin_and_revocation_before_private_eve
 }
 
 #[tokio::test]
+async fn appearance_routes_validate_settings_and_stream_only_uploaded_images() {
+    let test = TestApp::new("");
+    let token = test.enable().await;
+    assert_eq!(
+        test.call(Method::GET, "/api/appearance", Value::Null, "", &[])
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let headers = [("x-tdm-request", "1")];
+
+    let (status, _, body) = test
+        .call(Method::GET, "/api/appearance", Value::Null, &token, &[])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let view: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(view["theme"], "dark");
+    assert_eq!(view["background_url"], "");
+    assert_eq!(view["background_opacity"], 25);
+    assert_eq!(view["background_blur"], 0);
+    assert_eq!(view["background_fit"], "cover");
+    assert_eq!(view["has_uploaded_background"], false);
+    assert_eq!(view["background_version"], "");
+
+    for update in [
+        json!({"background_url":"http://example.com/wallpaper.png"}),
+        json!({"background_opacity":101}),
+        json!({"background_blur":25}),
+        json!({"unknown":true}),
+    ] {
+        assert_eq!(
+            test.call(Method::POST, "/api/appearance", update, &token, &headers)
+                .await
+                .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    let (status, _, body) = test
+        .call(
+            Method::POST,
+            "/api/appearance",
+            json!({
+                "theme":"system",
+                "background_url":"https://example.com/wallpaper.webp",
+                "background_opacity":70,
+                "background_blur":12,
+                "background_fit":"contain"
+            }),
+            &token,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let view: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(view["theme"], "system");
+    assert_eq!(view["background_opacity"], 70);
+    assert_eq!(view["background_blur"], 12);
+    assert_eq!(view["background_fit"], "contain");
+    assert_eq!(
+        test.call(
+            Method::GET,
+            "/api/appearance/background",
+            Value::Null,
+            &token,
+            &[]
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    for body in [
+        b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>".to_vec(),
+        b"not an image".to_vec(),
+        Vec::new(),
+    ] {
+        assert_eq!(
+            test.call_bytes(
+                Method::POST,
+                "/api/appearance/background",
+                body,
+                "application/octet-stream",
+                &token,
+                &headers,
+            )
+            .await
+            .0,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    let png = b"\x89PNG\r\n\x1a\nappearance background".to_vec();
+    let (status, _, body) = test
+        .call_bytes(
+            Method::POST,
+            "/api/appearance/background",
+            png.clone(),
+            "image/png",
+            &token,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let uploaded: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(uploaded["has_uploaded_background"], true);
+    assert_eq!(uploaded["background_version"].as_str().unwrap().len(), 16);
+    let (status, response_headers, body) = test
+        .call(
+            Method::GET,
+            "/api/appearance/background",
+            Value::Null,
+            &token,
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(response_headers[header::CONTENT_TYPE], "image/png");
+    assert_eq!(
+        response_headers[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(body, png);
+
+    assert_eq!(
+        test.call_bytes(
+            Method::DELETE,
+            "/api/appearance/background",
+            Vec::new(),
+            "application/octet-stream",
+            &token,
+            &[],
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, _, body) = test
+        .call_bytes(
+            Method::DELETE,
+            "/api/appearance/background",
+            Vec::new(),
+            "application/octet-stream",
+            &token,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap()["has_uploaded_background"],
+        false
+    );
+    assert_eq!(
+        test.call(
+            Method::GET,
+            "/api/appearance/background",
+            Value::Null,
+            &token,
+            &[]
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+
+    let max = twitch_drops_miner_core::appearance::MAX_BACKGROUND_BYTES;
+    let mut boundary = vec![0; max];
+    boundary[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        test.call_bytes(
+            Method::POST,
+            "/api/appearance/background",
+            boundary,
+            "image/png",
+            &token,
+            &headers,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        test.call_bytes(
+            Method::DELETE,
+            "/api/appearance/background",
+            Vec::new(),
+            "application/octet-stream",
+            &token,
+            &headers,
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+
+    let mut oversized = vec![0; max + 1];
+    oversized[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    assert_eq!(
+        test.call_bytes(
+            Method::POST,
+            "/api/appearance/background",
+            oversized,
+            "image/png",
+            &token,
+            &headers,
+        )
+        .await
+        .0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+    assert_eq!(
+        test.call_bytes(
+            Method::POST,
+            "/api/appearance",
+            vec![b' '; 1024 * 1024 + 1],
+            "application/json",
+            &token,
+            &headers,
+        )
+        .await
+        .0,
+        StatusCode::PAYLOAD_TOO_LARGE
+    );
+}
+
+#[tokio::test]
 async fn responses_forbid_sniffing_and_documents_restrict_what_they_load() {
     let test = TestApp::new("");
     let asset = super::Assets::iter()
@@ -1282,7 +1544,7 @@ async fn responses_forbid_sniffing_and_documents_restrict_what_they_load() {
         .await;
     assert_eq!(headers["x-content-type-options"], "nosniff");
 
-    let policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+    let policy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
     for path in ["/", "/campaigns", "/history", "/activity", "/settings"] {
         let (status, headers, _) = test.call(Method::GET, path, Value::Null, "", &[]).await;
         assert_eq!(status, StatusCode::OK, "{path}");

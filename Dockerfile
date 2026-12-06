@@ -1,17 +1,23 @@
+# syntax=docker/dockerfile:1.7
 ARG BUILDPLATFORM=linux/amd64
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS dashboard
 WORKDIR /build/frontend
 COPY frontend/package.json frontend/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci
 COPY frontend/ ./
 COPY lang/ /build/lang/
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM rust:1.97.1-bookworm AS build
+FROM --platform=$BUILDPLATFORM rust:1-bookworm AS build
 ARG TARGETARCH
 WORKDIR /build
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      cmake gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gcc-x86-64-linux-gnu \
+RUN case "${TARGETARCH:-amd64}" in \
+      amd64) pkgs="gcc-x86-64-linux-gnu" ;; \
+      arm64) pkgs="gcc-aarch64-linux-gnu g++-aarch64-linux-gnu" ;; \
+      *) echo "Unsupported architecture" >&2; exit 1 ;; \
+    esac \
+    && apt-get update && apt-get install -y --no-install-recommends cmake $pkgs \
     && rm -rf /var/lib/apt/lists/*
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY src/ ./src/
@@ -24,7 +30,10 @@ ENV CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
     CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
     CC_x86_64_unknown_linux_gnu=x86_64-linux-gnu-gcc \
     CXX_aarch64_unknown_linux_gnu=aarch64-linux-gnu-g++
-RUN case "${TARGETARCH:-amd64}" in \
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,target=/build/target,id=cargo-target-${TARGETARCH} \
+    case "${TARGETARCH:-amd64}" in \
       amd64) target=x86_64-unknown-linux-gnu ;; \
       arm64) target=aarch64-unknown-linux-gnu ;; \
       *) echo "Unsupported architecture" >&2; exit 1 ;; \

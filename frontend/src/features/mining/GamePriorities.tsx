@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
-import { mdiClose } from '@mdi/js';
+import { mdiClose, mdiStar, mdiStarOutline } from '@mdi/js';
 import { moveGame } from '../../shared/lib/api';
 import { useT } from '../../shared/lib/i18n';
 import type { Campaign, GameMetadata } from '../../shared/lib/types';
@@ -11,6 +11,8 @@ export function GamePriorities({
   campaigns,
   metadata,
   gameKeys,
+  priorityGames,
+  onTogglePriority,
   onChange,
   scrollContainer,
 }: {
@@ -18,11 +20,14 @@ export function GamePriorities({
   campaigns: Campaign[];
   metadata: GameMetadata[];
   gameKeys?: Record<string, string>;
+  priorityGames: string[];
+  onTogglePriority: (game: string) => void;
   onChange: (games: string[]) => void;
   scrollContainer: RefObject<HTMLElement | null>;
 }) {
   const t = useT();
   const gameKey = (name: string) => gameKeys?.[name] ?? name.toLowerCase();
+  const isPriority = (game: string) => priorityGames.some((item) => gameKey(item) === gameKey(game));
   const list = useRef<HTMLDivElement>(null);
   const drag = useRef<{
     game: string;
@@ -154,6 +159,18 @@ export function GamePriorities({
               className="size-9"
             />
             <span className="min-w-0 flex-1 break-words text-[13px]">{game}</span>
+            {(() => {
+              const starred = isPriority(game);
+              return (
+                <IconButton
+                  path={starred ? mdiStar : mdiStarOutline}
+                  className={starred ? 'text-accent' : ''}
+                  label={t(starred ? 'unmark_high_priority' : 'mark_high_priority', { game })}
+                  aria-pressed={starred}
+                  onClick={() => onTogglePriority(game)}
+                />
+              );
+            })()}
             <IconButton
               path={mdiClose}
               label={t('gui.settings.remove_game', { game })}

@@ -2,6 +2,7 @@ import { pageScrollElement } from '../../shared/ui/pageScroll';
 import { Link } from '../../app/accountNavigation';
 import Telegram from './Telegram';
 import Webhook from './Webhook';
+import Appearance from './Appearance';
 import { DesktopUpdates } from './DesktopUpdates';
 import UpdateCheck from './UpdateCheck';
 import { isDesktop } from '../../shared/lib/platform';
@@ -16,6 +17,7 @@ import {
   mdiWrenchOutline,
   mdiMonitor,
   mdiBellOutline,
+  mdiPaletteOutline,
   mdiTune,
   mdiArrowLeft,
   mdiChevronRight,
@@ -252,6 +254,7 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
     isDesktop()
       ? ['desktop', mdiMonitor, 'gui.desktop.tab']
       : ['access', mdiShieldLockOutline, 'access'],
+    ['appearance', mdiPaletteOutline, 'appearance'],
     ['maintenance', mdiWrenchOutline, 'maintenance'],
   ] as const;
   const section =
@@ -356,6 +359,9 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
           <Webhook connected={accounts.connected} />
         </div>
       )}
+      <Section hidden={section !== 'appearance'} id="appearance">
+        <Appearance />
+      </Section>
       <Section hidden={section !== 'maintenance'} id="maintenance">
         {isDesktop() ? <DesktopUpdates /> : <ReleaseNotice disabled={!accounts.connected} />}
         <div className="max-w-xs">

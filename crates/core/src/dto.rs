@@ -341,6 +341,7 @@ pub enum Eligibility {
 pub enum PriorityReason {
     #[default]
     SavedOrder,
+    HighPriority,
     ShortEvent,
     EndingSoonest,
     AutomaticReward,
@@ -393,6 +394,8 @@ pub struct MiningStatus {
     pub campaign_id: Option<String>,
     pub drop_id: Option<String>,
     pub priority: PriorityContext,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deferred_priority_game: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pause_reason: Option<PauseReason>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -22,12 +22,12 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     app::{Application as App, Command, CommandRequest, message},
     config::Settings,
-    domain::{Campaign, Channel, Drop, MAX_ESTIMATED_MINUTES, wanted_items},
+    domain::{Campaign, Channel, Drop, MAX_ESTIMATED_MINUTES, MiningPriority, wanted_items},
     dto::{InventoryStatus, Login, ManualMode, RefreshState},
     store::{ClaimJournal, PendingClaim},
     twitch::{
         Endpoints, TwitchClient, TwitchError, TwitchHttp,
-        channels::{BanStatus, select_channel},
+        channels::{BanStatus, channel_mining_priority, select_channel_decision},
         inventory::Inventory,
         oauth::{DeviceLogin, Session},
         playback::{POLL_INTERVAL, Playback},
@@ -107,6 +107,7 @@ enum JobKind {
     Manual,
     Inventory,
     Channels,
+    PriorityProbe,
     Watch,
     Playback,
     Poll,
@@ -128,6 +129,10 @@ enum Job {
         refresh_sequence: u64,
     },
     Channels {
+        result: Result<Vec<Channel>, TwitchError>,
+        requested_at: Instant,
+    },
+    PriorityProbe {
         result: Result<Vec<Channel>, TwitchError>,
         requested_at: Instant,
     },
@@ -208,6 +213,7 @@ struct Mining {
     channels_dirty: bool,
     publish: bool,
     next_refresh: Instant,
+    next_priority_probe: Instant,
     next_watch: Instant,
     poll_at: Option<Instant>,
     last_progress: Option<(String, Instant)>,
@@ -227,6 +233,7 @@ struct Mining {
     // Streams whose watches kept failing; automatic selection prefers any other until then.
     avoided: HashMap<u64, Instant>,
     unclaimed_inventory: HashMap<String, chrono::DateTime<Utc>>,
+    deferred_priority_game: Option<String>,
 }
 impl Mining {
     fn restore(&mut self, saved: &Resume) {
@@ -321,6 +328,7 @@ impl Mining {
             channels_dirty: false,
             publish: false,
             next_refresh: now,
+            next_priority_probe: now,
             next_watch: now,
             poll_at: None,
             last_progress: None,
@@ -339,6 +347,7 @@ impl Mining {
             rejected_account_ids: HashSet::new(),
             avoided: HashMap::new(),
             unclaimed_inventory: HashMap::new(),
+            deferred_priority_game: None,
         }
     }
     fn spawn(&mut self, kind: JobKind, future: impl Future<Output = Job> + Send + 'static) {
@@ -448,6 +457,8 @@ impl Mining {
             self.ban_cache.clear();
             self.manual = None;
             self.avoided.clear();
+            self.deferred_priority_game = None;
+            self.next_priority_probe = Instant::now();
             self.lookup = None;
             self.manual_pending = None;
             self.manual_error = None;
@@ -484,6 +495,37 @@ impl Mining {
         let manual_revision = self.seen.manual_revision;
         self.seen = intent;
         self.seen.manual_revision = manual_revision;
+    }
+
+    fn priority_probe_targets(
+        &self,
+        settings: &Settings,
+        now: DateTime<Utc>,
+    ) -> (MiningPriority, Vec<Campaign>) {
+        let current_priority = self
+            .watching
+            .and_then(|id| {
+                self.channels
+                    .iter()
+                    .find(|channel| channel.identity.id == id)
+            })
+            .map(|channel| channel_mining_priority(channel, &self.campaigns, settings, now))
+            .unwrap_or(MiningPriority::Unavailable);
+        let campaigns = self
+            .campaigns
+            .iter()
+            .filter(|campaign| {
+                campaign.can_mine(settings, now)
+                    && settings.is_priority_game(&campaign.game.name)
+                    && campaign.mining_priority(settings, now) < current_priority
+                    && !self
+                        .channels
+                        .iter()
+                        .any(|channel| channel.online() && campaign.matches_channel(channel))
+            })
+            .cloned()
+            .collect();
+        (current_priority, campaigns)
     }
 
     async fn schedule(&mut self, settings: &Settings) {
@@ -677,6 +719,7 @@ impl Mining {
         if [
             JobKind::Inventory,
             JobKind::Channels,
+            JobKind::PriorityProbe,
             JobKind::Update,
             JobKind::Notification,
         ]
@@ -728,6 +771,30 @@ impl Mining {
             });
             return;
         }
+        if settings.priority_probe_interval_seconds > 0
+            && !settings.effective_paused(wall)
+            && self.manual.is_none()
+            && self.channels_loaded
+            && now >= self.next_priority_probe
+        {
+            self.next_priority_probe =
+                now + Duration::from_secs(u64::from(settings.priority_probe_interval_seconds));
+            let (current_priority, campaigns) = self.priority_probe_targets(settings, wall);
+            if !campaigns.is_empty() {
+                let client = self.client.clone();
+                let settings = settings.clone();
+                self.spawn(JobKind::PriorityProbe, async move {
+                    let requested_at = Instant::now();
+                    Job::PriorityProbe {
+                        result: client
+                            .probe_priority_channels(&campaigns, &settings, current_priority)
+                            .await,
+                        requested_at,
+                    }
+                });
+                return;
+            }
+        }
         let auto_claim_drops = self.app.settings.read().await.auto_claim_drops;
         if auto_claim_drops && let Some(id) = self.notifications.iter().next().cloned() {
             self.notifications.remove(&id);
@@ -747,6 +814,7 @@ impl Mining {
         let inventory_failed = matches!(&job, Job::Inventory { result: Err(_), .. });
         let notification = matches!(&job, Job::Notification(_));
         let playback = matches!(&job, Job::Playback { .. });
+        let priority_probe = matches!(&job, Job::PriorityProbe { .. });
         let (operation, category, channel_id, drop_id, succeeded) = match &job {
             Job::Manual { result, .. } => ("manual", Category::Mining, None, None, result.is_ok()),
             Job::Inventory { result, .. } => (
@@ -761,6 +829,13 @@ impl Mining {
             Job::Channels { result, .. } => {
                 ("channels", Category::Mining, None, None, result.is_ok())
             }
+            Job::PriorityProbe { result, .. } => (
+                "priority_probe",
+                Category::Mining,
+                None,
+                None,
+                result.is_ok(),
+            ),
             Job::Watch {
                 channel, result, ..
             } => (
@@ -1028,6 +1103,66 @@ impl Mining {
                 self.publish = true;
                 if self.watching.is_none() {
                     self.idle_status(&settings).await;
+                }
+                None
+            }
+            Job::PriorityProbe {
+                result: Ok(mut channels),
+                requested_at,
+            } => {
+                self.preserve_channel_events(&mut channels, requested_at);
+                channels.retain(|channel| {
+                    self.campaigns.iter().any(|campaign| {
+                        settings.is_priority_game(&campaign.game.name)
+                            && campaign.can_watch(channel, &settings, wall)
+                    })
+                });
+                if !channels.is_empty() {
+                    let incoming: HashSet<_> =
+                        channels.iter().map(|channel| channel.identity.id).collect();
+                    self.channels
+                        .retain(|channel| !incoming.contains(&channel.identity.id));
+                    channels.append(&mut self.channels);
+                    self.channels = channels;
+                    if let Some(watching) = self.watching
+                        && let Some(index) = self
+                            .channels
+                            .iter()
+                            .position(|channel| channel.identity.id == watching)
+                    {
+                        let current = self.channels.remove(index);
+                        self.channels.insert(0, current);
+                    }
+                    self.channels
+                        .truncate(crate::twitch::channels::MAX_CHANNELS);
+                    pool.set_channels(
+                        &self
+                            .channels
+                            .iter()
+                            .map(|channel| channel.identity.id)
+                            .collect::<Vec<_>>(),
+                    );
+                    self.refresh_channels.retain(|id, _| {
+                        self.channels
+                            .iter()
+                            .any(|channel| channel.identity.id == *id)
+                    });
+                    self.channel_events.retain(|id, _| {
+                        self.channels
+                            .iter()
+                            .any(|channel| channel.identity.id == *id)
+                    });
+                    self.beacon_events.retain(|id, _| {
+                        self.channels
+                            .iter()
+                            .any(|channel| channel.identity.id == *id)
+                    });
+                    self.viewer_events.retain(|id, _| {
+                        self.channels
+                            .iter()
+                            .any(|channel| channel.identity.id == *id)
+                    });
+                    self.publish = true;
                 }
                 None
             }
@@ -1315,6 +1450,9 @@ impl Mining {
                 self.channels_dirty = true;
                 Some(error)
             }
+            Job::PriorityProbe {
+                result: Err(error), ..
+            } => Some(error),
             Job::Update {
                 result: Err(error), ..
             } => Some(error),
@@ -1335,7 +1473,7 @@ impl Mining {
             if matches!(error, TwitchError::Unauthorized | TwitchError::Cancelled) {
                 return Err(error);
             }
-            if !inventory_failed && !notification && !playback {
+            if !inventory_failed && !notification && !playback && !priority_probe {
                 self.retry_failures = self.retry_failures.saturating_add(1);
                 self.next_retry = now + backoff_delay(self.retry_failures);
             }

@@ -3,6 +3,7 @@ import { Icon } from '@mdi/react';
 import { mdiAccountOutline } from '@mdi/js';
 import type { AccountBadge, AccountProfile } from '../../shared/lib/types';
 import { useT } from '../../shared/lib/i18n';
+import { useAppearance } from '../../shared/lib/appearance';
 import { Art } from '../../shared/ui';
 import { readableNameColor } from './profile';
 
@@ -16,6 +17,7 @@ export default function AccountIdentity({
   compact?: boolean;
 }) {
   const t = useT();
+  const { resolvedTheme } = useAppearance();
   const badges = profile?.badges.map((badge) => (
     <span
       key={badge.id}
@@ -51,7 +53,7 @@ export default function AccountIdentity({
         {compact && badges}
         <span
           className="truncate font-semibold"
-          style={{ color: readableNameColor(profile?.color ?? null) }}
+          style={{ color: readableNameColor(profile?.color ?? null, resolvedTheme) }}
         >
           {name || profile?.display_name || t('account')}
         </span>

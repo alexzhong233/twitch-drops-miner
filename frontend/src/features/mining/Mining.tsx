@@ -83,6 +83,7 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
     !schedulePaused &&
     data.mining?.state === 'paused';
   const paused = data.settings.mining_paused || !!timedUntil || schedulePaused || resuming;
+  const deferredPriorityGame = data.mining?.deferred_priority_game ?? '';
   const pauseBusy = autosave.pending || autosave.busy || resuming;
   function pauseForMinutes(minutes: number) {
     setPauseMenuOpen(false);
@@ -145,7 +146,7 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
             {progress?.confirmed_at && (
               <ConfirmedTime
                 value={progress.confirmed_at}
-                className="text-right text-xs text-[#888888]"
+                className="text-right text-xs text-muted"
               />
             )}
             {data.manual_mode.active || data.manual_mode.pending_channel ? (
@@ -251,6 +252,11 @@ export default function Mining({ upNext }: { upNext: ReturnType<typeof useUpNext
                   end: data.settings.mining_hours?.end ?? '22:00',
                 })}
           </p>
+        )}
+        {!!deferredPriorityGame && !paused && !data.manual_mode.active && (
+          <div className="mb-3">
+            <Notice>{t('preempt_deferred_notice', { game: deferredPriorityGame })}</Notice>
+          </div>
         )}
         {progress ? (
           <>

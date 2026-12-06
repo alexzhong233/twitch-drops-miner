@@ -331,6 +331,130 @@ impl TwitchClient {
         Ok(channels)
     }
 
+    pub async fn probe_priority_channels(
+        &self,
+        campaigns: &[Campaign],
+        settings: &Settings,
+        current_priority: MiningPriority,
+    ) -> Result<Vec<Channel>, TwitchError> {
+        let now = Utc::now();
+        let targets: Vec<_> = campaigns
+            .iter()
+            .filter(|campaign| {
+                settings.is_priority_game(&campaign.game.name)
+                    && campaign.can_mine(settings, now)
+                    && campaign.mining_priority(settings, now) < current_priority
+            })
+            .collect();
+        if targets.is_empty() {
+            return Ok(vec![]);
+        }
+        let mut channels = BTreeMap::new();
+        let mut directories: BTreeMap<u64, (&Game, bool)> = BTreeMap::new();
+        for campaign in &targets {
+            if !campaign.allowed_channels.is_empty() {
+                for identity in &campaign.allowed_channels {
+                    channels
+                        .entry(identity.id)
+                        .or_insert_with(|| Channel::offline(identity.clone(), true));
+                }
+            } else {
+                directories
+                    .entry(campaign.game.id)
+                    .and_modify(|(_, has_regular)| *has_regular |= !campaign.is_open_reward)
+                    .or_insert((&campaign.game, !campaign.is_open_reward));
+            }
+        }
+        let mut restricted: Vec<_> = channels.into_values().collect();
+        self.update_channels(&mut restricted).await?;
+        let mut channels: BTreeMap<_, _> = restricted
+            .into_iter()
+            .map(|channel| (channel.identity.id, channel))
+            .collect();
+        let regular_games: Vec<_> = directories
+            .values()
+            .filter(|(_, has_regular)| *has_regular)
+            .map(|(game, _)| *game)
+            .collect();
+        for games in regular_games.chunks(20) {
+            let responses = self
+                .batch(
+                    games
+                        .iter()
+                        .map(|game| directory(&game.slug, DIRECTORY_CHANNELS))
+                        .collect(),
+                )
+                .await?;
+            for (game, response) in games.iter().zip(responses) {
+                for edge in
+                    values(&response["data"]["game"]["streams"]["edges"]).take(DIRECTORY_CHANNELS)
+                {
+                    if let Some(channel) = directory_channel(&edge["node"], game) {
+                        channels
+                            .entry(channel.identity.id)
+                            .and_modify(|old| {
+                                let acl = old.acl_based;
+                                *old = channel.clone();
+                                old.acl_based = acl;
+                            })
+                            .or_insert(channel);
+                    }
+                }
+            }
+        }
+        let open_reward_games: Vec<_> = directories
+            .values()
+            .filter(|(_, has_regular)| !*has_regular)
+            .map(|(game, _)| *game)
+            .collect();
+        for games in open_reward_games.chunks(20) {
+            let responses = self
+                .batch(
+                    games
+                        .iter()
+                        .map(|game| {
+                            operations::directory_unfiltered(&game.slug, DIRECTORY_CHANNELS)
+                        })
+                        .collect(),
+                )
+                .await?;
+            for (game, response) in games.iter().zip(responses) {
+                for edge in
+                    values(&response["data"]["game"]["streams"]["edges"]).take(DIRECTORY_CHANNELS)
+                {
+                    if let Some(mut channel) = directory_channel(&edge["node"], game) {
+                        channel.drops_enabled = false;
+                        channels
+                            .entry(channel.identity.id)
+                            .and_modify(|old| {
+                                let acl = old.acl_based;
+                                let drops_enabled = old.drops_enabled;
+                                *old = channel.clone();
+                                old.acl_based = acl;
+                                old.drops_enabled = drops_enabled;
+                            })
+                            .or_insert(channel);
+                    }
+                }
+            }
+        }
+        if settings.prefer_followed_channels {
+            self.merge_followed_channels(&targets, &mut channels)
+                .await?;
+        }
+        let mut live: Vec<_> = channels
+            .into_values()
+            .filter(|channel| {
+                channel.online()
+                    && targets
+                        .iter()
+                        .any(|campaign| campaign.matches_channel(channel))
+            })
+            .collect();
+        live.truncate(MAX_CHANNELS);
+        Ok(live)
+    }
+
     pub async fn channel_ban_status(
         &self,
         channel_id: u64,
@@ -698,6 +822,156 @@ fn channel_priority(
         .unwrap_or(MiningPriority::Unavailable)
 }
 
+fn channel_campaign<'a>(
+    channel: &Channel,
+    campaigns: &[(&'a Campaign, MiningPriority)],
+) -> Option<&'a Campaign> {
+    campaigns
+        .iter()
+        .filter(|(campaign, _)| campaign.matches_channel(channel))
+        .min_by_key(|(_, priority)| *priority)
+        .map(|(campaign, _)| *campaign)
+}
+
+pub fn channel_mining_priority(
+    channel: &Channel,
+    campaigns: &[Campaign],
+    settings: &Settings,
+    now: DateTime<Utc>,
+) -> MiningPriority {
+    campaigns
+        .iter()
+        .filter(|campaign| campaign.can_mine(settings, now))
+        .map(|campaign| (campaign, campaign.mining_priority(settings, now)))
+        .filter(|(campaign, _)| campaign.matches_channel(channel))
+        .map(|(_, priority)| priority)
+        .min()
+        .unwrap_or(MiningPriority::Unavailable)
+}
+
+fn can_preempt(cur: (u64, u64), cand: (u64, u64), buffer: u64) -> bool {
+    let (cur_rem, cur_win) = cur;
+    let (cand_rem, cand_win) = cand;
+    let t_cur = cur_rem;
+    let t_cand = cand_rem;
+    if cur_rem.saturating_add(t_cand).saturating_add(buffer) <= cur_win {
+        true
+    } else if cand_rem.saturating_add(t_cur).saturating_add(buffer) <= cand_win {
+        false
+    } else if cur_win < cur_rem {
+        true
+    } else {
+        cand_win >= cand_rem
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChannelDecision {
+    pub channel: Option<u64>,
+    pub deferred_priority_game: Option<String>,
+}
+
+pub fn select_channel_decision(
+    channels: &[Channel],
+    campaigns: &[Campaign],
+    settings: &Settings,
+    now: DateTime<Utc>,
+    current: Option<u64>,
+    manual: Option<u64>,
+) -> ChannelDecision {
+    if let Some(id) = manual {
+        return ChannelDecision {
+            channel: channels
+                .iter()
+                .find(|channel| channel.identity.id == id && channel.online())
+                .map(|channel| channel.identity.id),
+            deferred_priority_game: None,
+        };
+    }
+    let campaigns: Vec<_> = campaigns
+        .iter()
+        .filter(|campaign| campaign.can_mine(settings, now))
+        .map(|campaign| (campaign, campaign.mining_priority(settings, now)))
+        .collect();
+    let eligible = |channel: &&Channel| {
+        campaigns
+            .iter()
+            .any(|(campaign, _)| campaign.matches_channel(channel))
+    };
+    let Some(best) = channels.iter().filter(eligible).min_by_key(|channel| {
+        (
+            channel_priority(channel, &campaigns),
+            Reverse(channel.acl_based),
+            Reverse(settings.prefer_followed_channels && channel.followed),
+            Reverse(channel.viewers),
+            channel.identity.id,
+        )
+    }) else {
+        return ChannelDecision::default();
+    };
+    let Some(current_channel) = channels
+        .iter()
+        .filter(eligible)
+        .find(|channel| Some(channel.identity.id) == current)
+    else {
+        return ChannelDecision {
+            channel: Some(best.identity.id),
+            deferred_priority_game: None,
+        };
+    };
+    let current_priority = channel_priority(current_channel, &campaigns);
+    let best_priority = channel_priority(best, &campaigns);
+    if current_priority < best_priority {
+        return ChannelDecision {
+            channel: Some(current_channel.identity.id),
+            deferred_priority_game: None,
+        };
+    }
+    if current_priority == best_priority {
+        let current_key = (
+            Reverse(current_channel.acl_based),
+            Reverse(settings.prefer_followed_channels && current_channel.followed),
+        );
+        let best_key = (
+            Reverse(best.acl_based),
+            Reverse(settings.prefer_followed_channels && best.followed),
+        );
+        return ChannelDecision {
+            channel: Some(if current_key <= best_key {
+                current_channel.identity.id
+            } else {
+                best.identity.id
+            }),
+            deferred_priority_game: None,
+        };
+    }
+    let preempt = match (
+        channel_campaign(current_channel, &campaigns)
+            .and_then(|campaign| campaign.mining_timing(settings, now)),
+        channel_campaign(best, &campaigns)
+            .and_then(|campaign| campaign.mining_timing(settings, now)),
+    ) {
+        (Some(current), Some(candidate)) => can_preempt(
+            current,
+            candidate,
+            u64::from(settings.preempt_buffer_minutes),
+        ),
+        _ => true,
+    };
+    if preempt {
+        ChannelDecision {
+            channel: Some(best.identity.id),
+            deferred_priority_game: None,
+        }
+    } else {
+        ChannelDecision {
+            channel: Some(current_channel.identity.id),
+            deferred_priority_game: channel_campaign(best, &campaigns)
+                .map(|campaign| campaign.game.name.clone()),
+        }
+    }
+}
+
 pub fn select_channel(
     channels: &[Channel],
     campaigns: &[Campaign],
@@ -706,44 +980,7 @@ pub fn select_channel(
     current: Option<u64>,
     manual: Option<u64>,
 ) -> Option<u64> {
-    if let Some(id) = manual {
-        return channels
-            .iter()
-            .find(|c| c.identity.id == id && c.online())
-            .map(|c| c.identity.id);
-    }
-    let campaigns: Vec<_> = campaigns
-        .iter()
-        .filter(|c| c.can_mine(settings, now))
-        .map(|c| (c, c.mining_priority(settings, now)))
-        .collect();
-    let eligible = |channel: &&Channel| campaigns.iter().any(|(c, _)| c.matches_channel(channel));
-    let best = channels.iter().filter(eligible).min_by_key(|c| {
-        (
-            channel_priority(c, &campaigns),
-            Reverse(c.acl_based),
-            Reverse(settings.prefer_followed_channels && c.followed),
-            Reverse(c.viewers),
-            c.identity.id,
-        )
-    })?;
-    if let Some(current) = channels
-        .iter()
-        .filter(eligible)
-        .find(|c| Some(c.identity.id) == current)
-        && (
-            channel_priority(current, &campaigns),
-            Reverse(current.acl_based),
-            Reverse(settings.prefer_followed_channels && current.followed),
-        ) <= (
-            channel_priority(best, &campaigns),
-            Reverse(best.acl_based),
-            Reverse(settings.prefer_followed_channels && best.followed),
-        )
-    {
-        return Some(current.identity.id);
-    }
-    Some(best.identity.id)
+    select_channel_decision(channels, campaigns, settings, now, current, manual).channel
 }
 
 #[cfg(test)]
@@ -1078,6 +1315,202 @@ mod tests {
             followed: false,
             beacon_url: None,
         }
+    }
+
+    fn priority_channel(id: u64, game: &Game) -> Channel {
+        let mut channel = channel(id);
+        channel.identity.login = format!("streamer{id}");
+        channel.game = Some(game.clone());
+        channel
+    }
+
+    fn timed_campaign(
+        id: &str,
+        game_id: u64,
+        game: &str,
+        remaining_minutes: u32,
+        window_minutes: i64,
+        now: DateTime<Utc>,
+    ) -> Campaign {
+        let mut campaign = Campaign::parse(&campaign_json(id), &HashMap::new(), now).unwrap();
+        campaign.game.id = game_id;
+        campaign.game.name = game.into();
+        campaign.game.slug = Game::slug(game);
+        campaign.starts_at = now - Duration::days(1);
+        campaign.ends_at = now + Duration::days(30);
+        campaign.allowed_channels.clear();
+        let drop = &mut campaign.drops[0];
+        drop.starts_at = campaign.starts_at;
+        drop.ends_at = now + Duration::minutes(window_minutes);
+        drop.required_minutes = remaining_minutes + drop.confirmed_minutes;
+        campaign
+    }
+
+    fn priority_decision(
+        buffer: u32,
+        current: (u32, i64),
+        candidate: (u32, i64),
+    ) -> ChannelDecision {
+        let now = Utc::now();
+        let settings = Settings::from_saved(json!({
+            "games_to_watch": ["Rust", "High"],
+            "priority_games": ["High"],
+            "preempt_buffer_minutes": buffer,
+        }))
+        .unwrap();
+        let rust = timed_campaign("rust", 1, "Rust", current.0, current.1, now);
+        let high = timed_campaign("high", 2, "High", candidate.0, candidate.1, now);
+        let channels = [
+            priority_channel(10, &rust.game),
+            priority_channel(11, &high.game),
+        ];
+        select_channel_decision(&channels, &[rust, high], &settings, now, Some(10), None)
+    }
+
+    #[test]
+    fn can_preempt_covers_all_four_quadrants() {
+        // Both complete within the current window, candidate first.
+        assert!(can_preempt((10, 100), (10, 100), 0));
+        // Both complete within the candidate window, current first.
+        assert!(!can_preempt((48, 50), (5, 200), 0));
+        // The current reward cannot finish even without switching.
+        assert!(can_preempt((48, 20), (5, 30), 0));
+        // Neither two-reward schedule fits; prefer a feasible candidate.
+        assert!(can_preempt((48, 60), (20, 30), 0));
+        // Neither two-reward schedule fits and the candidate is also infeasible.
+        assert!(!can_preempt((48, 60), (40, 30), 0));
+    }
+
+    #[test]
+    fn priority_preemption_defers_or_switches_by_timing() {
+        assert_eq!(
+            priority_decision(0, (10, 100), (10, 100)),
+            ChannelDecision {
+                channel: Some(11),
+                deferred_priority_game: None,
+            }
+        );
+        assert_eq!(
+            priority_decision(0, (48, 50), (5, 200)),
+            ChannelDecision {
+                channel: Some(10),
+                deferred_priority_game: Some("High".into()),
+            }
+        );
+        assert_eq!(
+            priority_decision(0, (48, 20), (5, 30)),
+            ChannelDecision {
+                channel: Some(11),
+                deferred_priority_game: None,
+            }
+        );
+        assert_eq!(
+            priority_decision(0, (48, 60), (20, 30)),
+            ChannelDecision {
+                channel: Some(11),
+                deferred_priority_game: None,
+            }
+        );
+        assert_eq!(
+            priority_decision(0, (48, 60), (40, 30)),
+            ChannelDecision {
+                channel: Some(10),
+                deferred_priority_game: Some("High".into()),
+            }
+        );
+        // The safety buffer turns a feasible current-first schedule into a deferral.
+        assert_eq!(
+            priority_decision(0, (20, 30), (5, 100)),
+            ChannelDecision {
+                channel: Some(11),
+                deferred_priority_game: None,
+            }
+        );
+        assert_eq!(
+            priority_decision(15, (20, 30), (5, 100)),
+            ChannelDecision {
+                channel: Some(10),
+                deferred_priority_game: Some("High".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn higher_priority_game_preempts_another_priority_game() {
+        let now = Utc::now();
+        let settings = Settings::from_saved(json!({
+            "games_to_watch": ["High", "Top"],
+            "priority_games": ["High", "Top"],
+            "preempt_buffer_minutes": 0,
+        }))
+        .unwrap();
+        let high = timed_campaign("high", 2, "High", 5, 100, now);
+        let top = timed_campaign("top", 3, "Top", 5, 100, now);
+        let channels = [
+            priority_channel(10, &top.game),
+            priority_channel(11, &high.game),
+        ];
+        let decision = select_channel_decision(
+            &channels,
+            &[high.clone(), top.clone()],
+            &settings,
+            now,
+            Some(10),
+            None,
+        );
+        assert_eq!(decision.channel, Some(11));
+        assert_eq!(decision.deferred_priority_game, None);
+        assert_eq!(
+            select_channel(&channels, &[high, top], &settings, now, Some(10), None),
+            Some(11)
+        );
+    }
+
+    #[tokio::test]
+    async fn priority_probe_queries_only_higher_priority_priority_games() {
+        let server = MockServer::start().await;
+        gql_mock(&server, |query| {
+            match query["operationName"].as_str().unwrap() {
+                "VideoPlayerStreamInfoOverlayChannel" => {
+                    assert_eq!(query["variables"]["channel"], "streamer11");
+                    json!({"data":{"user":{"id":"11","displayName":"High Streamer",
+                    "stream":{"id":"live","viewersCount":10},
+                    "broadcastSettings":{"game":{"id":"2","name":"High","slug":"high"}}}}})
+                }
+                "DropsHighlightService_AvailableDrops" => {
+                    assert_eq!(query["variables"]["channelID"], "11");
+                    json!({"data":{"channel":{"viewerDropCampaigns":[{"id":"high"}]}}})
+                }
+                other => panic!("unexpected operation {other}"),
+            }
+        })
+        .await;
+        let client = TwitchClient::new(Arc::new(http(&server)), &session());
+        let now = Utc::now();
+        let settings = Settings::from_saved(json!({
+            "games_to_watch": ["High", "Top"],
+            "priority_games": ["High", "Top"],
+        }))
+        .unwrap();
+        let mut high = timed_campaign("high", 2, "High", 30, 300, now);
+        high.allowed_channels = vec![ChannelIdentity {
+            id: 11,
+            login: "streamer11".into(),
+            name: "High Streamer".into(),
+        }];
+        let mut top = timed_campaign("top", 3, "Top", 30, 300, now);
+        top.allowed_channels = vec![ChannelIdentity {
+            id: 12,
+            login: "streamer12".into(),
+            name: "Top Streamer".into(),
+        }];
+        let channels = client
+            .probe_priority_channels(&[high, top], &settings, MiningPriority::Priority(1))
+            .await
+            .unwrap();
+        assert_eq!(channels.len(), 1);
+        assert_eq!(channels[0].identity.id, 11);
+        assert!(channels[0].online() && channels[0].drops_enabled);
     }
 
     #[test]

@@ -26,6 +26,15 @@ export function accountStatus(account: AccountSummary): string {
   return 'accounts_idle';
 }
 
+function accountStatusColor(account: AccountSummary): string {
+  const status = accountStatus(account);
+  if (status === 'accounts_mining') return 'var(--color-status-ok)';
+  if (status === 'accounts_paused') return 'var(--color-status-warn)';
+  if (status === 'accounts_signed_out' || status === 'accounts_unavailable')
+    return 'var(--color-status-error)';
+  return 'var(--color-muted)';
+}
+
 export default function AccountSwitcher({ compact = false }: { compact?: boolean }) {
   const { overview, selected, select } = useAccounts();
   const { data } = useMiner();
@@ -37,6 +46,12 @@ export default function AccountSwitcher({ compact = false }: { compact?: boolean
   }, []);
   const t = useT();
   const accounts = overview?.accounts ?? [];
+  const attention = accounts.filter((account) =>
+    ['accounts_signed_out', 'accounts_unavailable', 'accounts_unassigned'].includes(
+      accountStatus(account),
+    ),
+  ).length;
+  const active = accounts.filter((account) => accountStatus(account) === 'accounts_mining').length;
   useEffect(() => {
     if (accounts.length <= 1) close();
   }, [accounts.length, close]);
@@ -56,6 +71,16 @@ export default function AccountSwitcher({ compact = false }: { compact?: boolean
       {!data?.login.profile && (
         <span className="min-w-0 flex-1 truncate">
           {current ? accountName(current) || t('account') : t('accounts')}
+        </span>
+      )}
+      {accounts.length > 1 && (
+        <span
+          className="shrink-0 whitespace-nowrap rounded-full border border-divider px-2 py-0.5 text-[11px] font-medium"
+          style={{ color: attention > 0 ? 'var(--color-status-warn)' : 'var(--color-muted)' }}
+        >
+          {attention > 0
+            ? t('accounts_attention')
+            : t('accounts_active_count', { count: active })}
         </span>
       )}
     </>
@@ -113,6 +138,11 @@ export default function AccountSwitcher({ compact = false }: { compact?: boolean
                   {account.connected && !account.paused && account.game ? `: ${account.game}` : ''}
                 </span>
               </span>
+              <span
+                className="size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: accountStatusColor(account) }}
+                aria-hidden="true"
+              />
               {account.id === selected && <Icon path={mdiCheck} className="mdi-icon shrink-0" />}
             </button>
           ))}

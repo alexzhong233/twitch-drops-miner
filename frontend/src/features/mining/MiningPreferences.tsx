@@ -31,6 +31,24 @@ export default function MiningPreferences() {
   const gameKey = (name: string) => settings.game_keys?.[name] ?? name.toLowerCase();
   const selectedNames = JSON.stringify(draft.games_to_watch);
   const change = autosave.change;
+  const priorityGames = draft.priority_games ?? [];
+  function togglePriority(game: string) {
+    change(
+      'priority_games',
+      priorityGames.some((item) => gameKey(item) === gameKey(game))
+        ? priorityGames.filter((item) => gameKey(item) !== gameKey(game))
+        : [...priorityGames, game],
+    );
+  }
+  function changeGames(games: string[]) {
+    change('games_to_watch', games);
+    const keep = new Set(games.map(gameKey));
+    if (priorityGames.some((item) => !keep.has(gameKey(item))))
+      change(
+        'priority_games',
+        priorityGames.filter((item) => keep.has(gameKey(item))),
+      );
+  }
   const heading = useRef<HTMLHeadingElement>(null);
   const gameList = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -242,6 +260,7 @@ export default function MiningPreferences() {
                   />
                 </div>
               </div>
+              <p className="muted text-[13px]">{t('high_priority_help')}</p>
               <div
                 ref={gameList}
                 role="region"
@@ -255,7 +274,9 @@ export default function MiningPreferences() {
                     campaigns={data?.campaigns ?? []}
                     metadata={draft.game_metadata ?? []}
                     gameKeys={settings.game_keys}
-                    onChange={(games) => change('games_to_watch', games)}
+                    priorityGames={priorityGames}
+                    onTogglePriority={togglePriority}
+                    onChange={changeGames}
                     scrollContainer={gameList}
                   />
                 </fieldset>
@@ -277,6 +298,46 @@ export default function MiningPreferences() {
                   />
                   <HelpButton label={t('auto_claim_drops')} text={t('auto_claim_drops_help')} />
                 </div>
+                <Field
+                  label={t('priority_probe_interval')}
+                  detail={t('priority_probe_interval_help')}
+                >
+                  <select
+                    className="field"
+                    value={draft.priority_probe_interval_seconds ?? 0}
+                    disabled={!connected}
+                    onChange={(event) =>
+                      change('priority_probe_interval_seconds', Number(event.target.value))
+                    }
+                  >
+                    {[0, 60, 120, 300, 600].map((seconds) => (
+                      <option key={seconds} value={seconds}>
+                        {seconds === 0
+                          ? t('priority_probe_off')
+                          : t('duration_minutes', { minutes: seconds / 60 })}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <Field label={t('preempt_buffer_minutes')} detail={t('preempt_buffer_minutes_help')}>
+                  <input
+                    type="number"
+                    className="field"
+                    min={0}
+                    max={240}
+                    step={1}
+                    value={draft.preempt_buffer_minutes ?? 0}
+                    disabled={!connected}
+                    onChange={(event) => {
+                      const value = Number(event.target.value);
+                      if (!Number.isFinite(value)) return;
+                      change(
+                        'preempt_buffer_minutes',
+                        Math.max(0, Math.min(240, Math.trunc(value))),
+                      );
+                    }}
+                  />
+                </Field>
                 <fieldset disabled={!connected} className="space-y-2">
                   <legend className="flex items-center gap-1 text-[13px] font-medium">
                     {t('progress_display')}

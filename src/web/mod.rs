@@ -29,6 +29,9 @@ use crate::{
     origin::DashboardOrigin,
 };
 use socket::SocketHub;
+use twitch_drops_miner_core::appearance::{
+    AppearanceError, AppearanceUpdate, AppearanceView, MAX_BACKGROUND_BYTES,
+};
 
 use crate::app::{
     AppError, Application, ENGLISH,
@@ -130,6 +133,66 @@ async fn account_action(
 async fn connection(State(app): State<Arc<App>>) -> Json<Value> {
     Json(app.accounts.connection().await)
 }
+async fn get_appearance(State(app): State<Arc<App>>) -> Json<AppearanceView> {
+    Json(app.accounts.appearance.view())
+}
+async fn save_appearance(
+    State(app): State<Arc<App>>,
+    request: Request,
+) -> Result<Json<AppearanceView>, ApiError> {
+    let update: AppearanceUpdate = document(request).await?;
+    let appearance = app.accounts.appearance.clone();
+    let view = tokio::task::spawn_blocking(move || appearance.update(update))
+        .await
+        .map_err(|_| ApiError::unavailable())?
+        .map_err(ApiError::from)?;
+    Ok(Json(view))
+}
+async fn get_background(State(app): State<Arc<App>>) -> Result<Response, ApiError> {
+    let appearance = app.accounts.appearance.clone();
+    let image = tokio::task::spawn_blocking(move || appearance.read_background())
+        .await
+        .map_err(|_| ApiError::unavailable())?
+        .map_err(ApiError::from)?;
+    image.map_or_else(
+        || Err(ApiError(StatusCode::NOT_FOUND, "background_not_found")),
+        |image| {
+            Ok((
+                [
+                    (header::CONTENT_TYPE, image.content_type.to_owned()),
+                    (
+                        header::CACHE_CONTROL,
+                        "public, max-age=31536000, immutable".to_owned(),
+                    ),
+                ],
+                image.bytes,
+            )
+                .into_response())
+        },
+    )
+}
+async fn upload_background(
+    State(app): State<Arc<App>>,
+    request: Request,
+) -> Result<Json<AppearanceView>, ApiError> {
+    let bytes = to_bytes(request.into_body(), MAX_BACKGROUND_BYTES)
+        .await
+        .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE, "invalid_request"))?;
+    let appearance = app.accounts.appearance.clone();
+    let view = tokio::task::spawn_blocking(move || appearance.upload_background(&bytes))
+        .await
+        .map_err(|_| ApiError::unavailable())?
+        .map_err(ApiError::from)?;
+    Ok(Json(view))
+}
+async fn delete_background(State(app): State<Arc<App>>) -> Result<Json<AppearanceView>, ApiError> {
+    let appearance = app.accounts.appearance.clone();
+    let view = tokio::task::spawn_blocking(move || appearance.delete_background())
+        .await
+        .map_err(|_| ApiError::unavailable())?
+        .map_err(ApiError::from)?;
+    Ok(Json(view))
+}
 
 async fn games(
     AccountApp(app): AccountApp,
@@ -193,6 +256,16 @@ impl From<AppError> for ApiError {
         }
     }
 }
+impl From<AppearanceError> for ApiError {
+    fn from(error: AppearanceError) -> Self {
+        match error {
+            AppearanceError::Invalid | AppearanceError::InvalidBackground => {
+                Self(StatusCode::BAD_REQUEST, error.code())
+            }
+            AppearanceError::Storage => Self(StatusCode::SERVICE_UNAVAILABLE, error.code()),
+        }
+    }
+}
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         (self.0, Json(json!({"detail":self.1}))).into_response()
@@ -232,6 +305,13 @@ pub fn router(app: Arc<App>) -> Router {
         .nest("/api", account_routes())
         .route("/api/accounts", get(accounts).post(account_action))
         .route("/api/connection", get(connection))
+        .route("/api/appearance", get(get_appearance).post(save_appearance))
+        .route(
+            "/api/appearance/background",
+            get(get_background)
+                .post(upload_background)
+                .delete(delete_background),
+        )
         .route("/api/telegram", get(telegram).post(save_telegram))
         .route("/api/telegram/bot", get(telegram_bot))
         .route("/api/telegram/test", post(test_telegram))
@@ -322,7 +402,9 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
         Method::GET | Method::HEAD | Method::OPTIONS
     ) && !path.starts_with("/socket.io")
     {
-        let limit = if path.starts_with("/api/auth/") {
+        let limit = if path == "/api/appearance/background" {
+            MAX_BACKGROUND_BYTES
+        } else if path.starts_with("/api/auth/") {
             16384
         } else {
             1024 * 1024
@@ -345,7 +427,7 @@ async fn guard(State(app): State<Arc<App>>, mut request: Request, next: Next) ->
 
 // The browser counterpart of the desktop window policy: only bundled code runs, connections
 // stay same-origin, and remote content is limited to HTTPS images such as Twitch artwork.
-const DOCUMENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+const DOCUMENT_POLICY: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: https: data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
 
 fn no_sniff(mut response: Response) -> Response {
     response

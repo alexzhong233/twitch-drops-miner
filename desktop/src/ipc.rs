@@ -12,6 +12,7 @@ use twitch_drops_miner_core::{
         commands::{ChannelQuery, GameQuery},
         projection::StatePatch,
     },
+    appearance::{AppearanceError, AppearanceStore, AppearanceUpdate, MAX_BACKGROUND_BYTES},
     dto::Snapshot,
 };
 
@@ -86,6 +87,13 @@ pub enum Request {
     },
     AccountAction(Box<twitch_drops_miner_core::accounts::Request>),
     Connection,
+    Appearance,
+    SaveAppearance(AppearanceUpdate),
+    UploadBackground {
+        data_base64: String,
+    },
+    ReadBackground,
+    DeleteBackground,
     AuthStatus,
     Settings,
     SaveSettings(Value),
@@ -119,6 +127,11 @@ impl Request {
             Self::Accounts { .. }
                 | Self::AccountAction(_)
                 | Self::Connection
+                | Self::Appearance
+                | Self::SaveAppearance(_)
+                | Self::UploadBackground { .. }
+                | Self::ReadBackground
+                | Self::DeleteBackground
                 | Self::AuthStatus
                 | Self::Telegram
                 | Self::TelegramBot
@@ -160,6 +173,48 @@ impl Request {
                     .connection()
                     .await);
             }
+            Self::Appearance => {
+                return Ok(json!(appearance_store(&app)?.view()));
+            }
+            Self::SaveAppearance(update) => {
+                let store = appearance_store(&app)?;
+                return Ok(json!(
+                    run_appearance(store, move |store| store.update(update)).await?
+                ));
+            }
+            Self::UploadBackground { data_base64 } => {
+                let max_encoded = (MAX_BACKGROUND_BYTES.saturating_mul(4) / 3).saturating_add(4);
+                if data_base64.trim().is_empty() || data_base64.len() > max_encoded {
+                    return Err(AppError::InvalidRequest);
+                }
+                let store = appearance_store(&app)?;
+                return Ok(json!(
+                    run_appearance(store, move |store| {
+                        store.upload_background_base64(&data_base64)
+                    })
+                    .await?
+                ));
+            }
+            Self::ReadBackground => {
+                let store = appearance_store(&app)?;
+                let (data_base64, content_type) = run_appearance(store, |store| {
+                    let content_type = store.background_content_type();
+                    store
+                        .read_background_base64()
+                        .map(|data_base64| (data_base64, content_type))
+                })
+                .await?;
+                return Ok(json!({
+                    "data_base64": data_base64,
+                    "content_type": content_type,
+                }));
+            }
+            Self::DeleteBackground => {
+                let store = appearance_store(&app)?;
+                return Ok(json!(
+                    run_appearance(store, AppearanceStore::delete_background).await?
+                ));
+            }
             Self::AuthStatus => {
                 return Ok(
                     json!({"enabled":false,"authenticated":true,"translations":ENGLISH["gui"]["auth"]}),
@@ -193,6 +248,30 @@ impl Request {
         }
         Ok(json!({"success":true}))
     }
+}
+
+fn appearance_store(app: &Arc<Application>) -> Result<Arc<AppearanceStore>, AppError> {
+    app.accounts()
+        .map(|accounts| accounts.appearance.clone())
+        .ok_or(AppError::Unavailable)
+}
+
+fn appearance_error(error: AppearanceError) -> AppError {
+    match error {
+        AppearanceError::Invalid | AppearanceError::InvalidBackground => AppError::InvalidRequest,
+        AppearanceError::Storage => AppError::Unavailable,
+    }
+}
+
+async fn run_appearance<T, F>(store: Arc<AppearanceStore>, operation: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppearanceStore) -> Result<T, AppearanceError> + Send + 'static,
+{
+    tokio::task::spawn_blocking(move || operation(&store))
+        .await
+        .map_err(|_| AppError::Unavailable)?
+        .map_err(appearance_error)
 }
 
 #[tauri::command]
@@ -444,5 +523,47 @@ mod tests {
         ));
         app.shutdown.cancel();
         assert!(subscription.next(false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn appearance_requests_reuse_the_installation_store() {
+        let directory = tempfile::tempdir().unwrap();
+        let (manager, _commands) =
+            twitch_drops_miner_core::accounts::AccountManager::open(directory.path().into())
+                .unwrap();
+        let app = manager.primary.clone();
+        let initial = Request::Appearance.run(app.clone()).await.unwrap();
+        assert_eq!(initial["theme"], "dark");
+        assert_eq!(initial["has_uploaded_background"], false);
+
+        let saved = Request::SaveAppearance(AppearanceUpdate {
+            theme: twitch_drops_miner_core::appearance::ThemeMode::Light,
+            background_opacity: 60,
+            ..Default::default()
+        })
+        .run(app.clone())
+        .await
+        .unwrap();
+        assert_eq!(saved["theme"], "light");
+        assert_eq!(saved["background_opacity"], 60);
+
+        let uploaded = Request::UploadBackground {
+            data_base64: "iVBORw0KGgo=".into(),
+        }
+        .run(app.clone())
+        .await
+        .unwrap();
+        assert_eq!(uploaded["has_uploaded_background"], true);
+        assert_eq!(uploaded["background_version"].as_str().unwrap().len(), 16);
+
+        let read = Request::ReadBackground.run(app.clone()).await.unwrap();
+        assert_eq!(read["data_base64"], "iVBORw0KGgo=");
+        assert_eq!(read["content_type"], "image/png");
+
+        let deleted = Request::DeleteBackground.run(app.clone()).await.unwrap();
+        assert_eq!(deleted["has_uploaded_background"], false);
+        let missing = Request::ReadBackground.run(app.clone()).await.unwrap();
+        assert!(missing["data_base64"].is_null());
+        manager.shutdown().await;
     }
 }

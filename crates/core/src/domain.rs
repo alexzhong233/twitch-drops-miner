@@ -13,6 +13,7 @@ pub const MAX_ESTIMATED_MINUTES: u32 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum MiningPriority {
+    Priority(usize),
     Deadline(DateTime<Utc>, usize),
     Selected(usize),
     Automatic(DateTime<Utc>),
@@ -520,6 +521,9 @@ impl Campaign {
         if priority == usize::MAX {
             return MiningPriority::Automatic(self.ends_at);
         }
+        if settings.is_priority_game(&self.game.name) {
+            return MiningPriority::Priority(priority);
+        }
         if settings.mining_priority_mode != MiningPriorityMode::Manual {
             let policy = self.mining_policy(settings, now);
             let deadlines = self.priority_deadlines(settings, now, &policy);
@@ -536,6 +540,29 @@ impl Campaign {
             }
         }
         MiningPriority::Selected(priority)
+    }
+
+    pub fn mining_timing(&self, settings: &Settings, now: DateTime<Utc>) -> Option<(u64, u64)> {
+        if !self.active(now) {
+            return None;
+        }
+        let policy = self.mining_policy(settings, now);
+        let deadline = self
+            .drops
+            .iter()
+            .filter(|drop| {
+                policy.mineable.contains(&drop.id)
+                    && !drop.claimed
+                    && drop.confirmed_minutes < drop.required_minutes
+                    && drop.ends_at > now
+            })
+            .map(|drop| self.ends_at.min(drop.ends_at))
+            .filter(|deadline| *deadline > now)
+            .min()?;
+        Some((
+            u64::from(policy.remaining_minutes()),
+            u64::try_from((deadline - now).num_minutes()).unwrap_or(0),
+        ))
     }
 
     pub fn prerequisites_met(&self, drop: &Drop) -> bool {
@@ -715,6 +742,10 @@ impl Campaign {
 
     pub fn priority_context(&self, settings: &Settings, now: DateTime<Utc>) -> PriorityContext {
         match self.mining_priority(settings, now) {
+            MiningPriority::Priority(_) => PriorityContext {
+                reason: PriorityReason::HighPriority,
+                ..Default::default()
+            },
             MiningPriority::Deadline(deadline, _) => {
                 let policy = self.mining_policy(settings, now);
                 let deadlines = self.priority_deadlines(settings, now, &policy);
