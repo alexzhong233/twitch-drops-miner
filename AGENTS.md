@@ -188,7 +188,7 @@ embed it and run without a build tool/runtime companion. Production builds never
   authenticated clients, cookies, account inventory or claim evidence.
 - Bulk pause/resume and preference copying capture target IDs and settings revisions. Apply
   each independently and report partial failures. Copy games/order, priority, automatic reward
-  rules, ignores and reward types; copying auto-claim is explicit. Do not copy pause, manual
+  rules, insufficient-time skipping, ignores and reward types; copying auto-claim is explicit. Do not copy pause, manual
   selection, credentials, history, display filters, Connection or Telegram settings.
 - One Telegram bot handles all accounts. `/accounts` offers an owner-only paginated selector,
   independent of the viewed UI account; existing commands target that saved selection. Inline
@@ -247,6 +247,16 @@ embed it and run without a build tool/runtime companion. Production builds never
   preempt manual channels or promote optional other-game rewards above selected games.
   Share ranking across discovery before channel truncation, selection, fallback display and
   Up next; retain its grouping and upcoming visibility without preempting before opening.
+- Per-account `skip_insufficient_time` defaults off. In automatic mining only, compare each
+  target's remaining confirmed watch cost and longest prerequisite path with the intersected
+  campaign/drop windows. Allow parallel branches to overlap and exact fits. Ignore estimates.
+  Unknown, disputed or stale counters contribute no watch cost to the optimistic bound.
+  Require evidence that the window was already too short at an account inventory request
+  within five minutes. Recheck newly tight windows through the shared progress refresh before
+  abandoning a reward and refresh skipped targets before evidence expires. Recompute on
+  updated progress or deadlines. Filter targets before prerequisite closure so achievable
+  earlier rewards and shared prerequisites remain. Use the same policy for Up next and
+  selection. Keep the reason in Campaign details. Never change claims or manual watches.
 - Preserve campaign/drop timing, prerequisites, claim state, benefit filters and ignore rules.
   Literal ignore substrings cascade through dependents while retaining shared prerequisites.
   Zero-minute subscription rewards are omitted from Campaigns/Up next; expired drops leave
@@ -599,6 +609,8 @@ embed it and run without a build tool/runtime companion. Production builds never
   with the selector for assistive technology, and help available during reconnects. Use concise
   labels: Also mine from other games, Allowed reward types and Ignore rewards by name. Keep
   the two reward groups distinct and preserve all existing settings/mining behavior.
+  Put Skip drops with insufficient time beside the other mining rules with a help popover
+  and the existing autosave and reconnect behavior.
   Mining preferences also contains the global Automatically claim drops checkbox, using shared
   autosave and reconnect handling. Its info popover explains manual claiming on Twitch, claim
   expiry, prerequisites, outstanding claims on re-enable and already-started requests.

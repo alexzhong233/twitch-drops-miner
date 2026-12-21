@@ -406,6 +406,7 @@ pub(super) fn preferences(source: &Settings, auto_claim: bool) -> Value {
     let mut result = json!({
         "games_to_watch":source.games_to_watch,"game_metadata":source.game_metadata,
         "mining_priority_mode":source.mining_priority_mode,"auto_mine_badges":source.auto_mine_badges,
+        "skip_insufficient_time":source.skip_insufficient_time,
         "auto_mine_emotes":source.auto_mine_emotes,"drop_name_blacklist":source.drop_name_blacklist,
         "mining_benefits":source.mining_benefits,
     });

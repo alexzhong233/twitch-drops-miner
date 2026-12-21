@@ -198,6 +198,7 @@ struct Mining {
     claim_wait: Option<(String, Instant, u8)>,
     last_inventory: Instant,
     next_progress_refresh: Instant,
+    next_time_check: Instant,
     next_transition: Option<chrono::DateTime<Utc>>,
     pending_claims: Vec<PendingClaim>,
     rejected_account_ids: HashSet<String>,
@@ -309,6 +310,7 @@ impl Mining {
             claim_wait: None,
             last_inventory: now,
             next_progress_refresh: now,
+            next_time_check: now,
             next_transition: None,
             pending_claims: vec![],
             rejected_account_ids: HashSet::new(),
@@ -440,6 +442,22 @@ impl Mining {
     async fn schedule(&mut self, settings: &Settings) {
         let now = Instant::now();
         let wall = Utc::now();
+        if settings.skip_insufficient_time
+            && !settings.mining_paused
+            && self.manual.is_none()
+            && now >= self.next_time_check
+            && now >= self.next_progress_refresh
+        {
+            self.next_time_check = now + Duration::from_secs(30);
+            if self.campaigns.iter().filter(|c| c.active(wall)).any(|c| {
+                let policy = c.mining_policy(settings, wall);
+                policy.needs_time_refresh
+                    || (!policy.insufficient_time.is_empty()
+                        && now.duration_since(self.last_inventory) >= Duration::from_secs(240))
+            }) {
+                self.request_progress_refresh();
+            }
+        }
         // Recheck disputed progress and missing claims even without a watchable channel.
         if now >= self.next_progress_refresh
             && self
@@ -814,6 +832,7 @@ impl Mining {
                 for campaign in &mut inventory.campaigns {
                     for drop in &mut campaign.drops {
                         // Only fresh account records can contradict an acknowledged claim.
+                        drop.inventory_at = drop.confirmed_at.map(|_| requested_at);
                         if drop.confirmed_at.is_some() {
                             if !drop.claimed {
                                 self.unclaimed_inventory

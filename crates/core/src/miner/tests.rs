@@ -1942,6 +1942,54 @@ async fn unknown_progress_requests_inventory_without_fabricating_rewards_or_repe
 }
 
 #[tokio::test]
+async fn insufficient_time_rechecks_active_watch_before_switching_and_preserves_manual() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let mut settings = select(&mut miner).await;
+    settings.skip_insufficient_time = true;
+    *miner.app.settings.write().await = settings.clone();
+    let now = Utc::now();
+    miner.campaigns[0].ends_at = now + chrono::Duration::minutes(47);
+    let drop = &mut miner.campaigns[0].drops[0];
+    drop.inventory_at = Some(now - chrono::Duration::minutes(2));
+    drop.confirmed_at = drop.inventory_at;
+    miner.next_watch = Instant::now() + WATCH_INTERVAL;
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(10));
+    miner.schedule(&settings).await;
+    assert!(miner.busy.contains(&JobKind::Inventory));
+    assert_eq!(miner.watching, Some(10));
+    miner.jobs.shutdown().await;
+    let inventory = Inventory {
+        campaigns: miner.campaigns.clone(),
+        awards: HashMap::new(),
+        rejected_account_ids: HashSet::new(),
+        status: InventoryStatus {
+            available: true,
+            ..Default::default()
+        },
+    };
+    miner
+        .complete(
+            Job::Inventory {
+                result: Ok(inventory),
+                requested_at: now,
+                refresh_sequence: 0,
+            },
+            &pool,
+        )
+        .await
+        .unwrap();
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, None);
+    assert!(!miner.campaigns[0].drops[0].claimed);
+    miner.manual = Some(ManualSelection::new(10, None));
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watch_channel(&settings).unwrap().identity.id, 10);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn only_selected_games_send_beacons_and_inventory_io_does_not_block_watch_cadence() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
