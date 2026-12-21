@@ -1,5 +1,12 @@
 # Changelog
 
+## [v2.6.0](https://github.com/ohne-b/twitch-drops-miner/releases/tag/v2.6.0) — 2026-12-21
+
+- add “Skip drops with insufficient time” in Mining Preferences, off by default. Skipped rewards stay visible in Campaigns with an explanation ([#151](https://github.com/ohne-b/twitch-drops-miner/pull/151))
+- retry automatic mining when confirmed progress stalls and switch to another eligible stream when available ([#149](https://github.com/ohne-b/twitch-drops-miner/pull/149))
+- show “Waiting for progress” after 90 seconds without a new countdown estimate
+- refresh the dashboard without disconnecting healthy sessions when returning to a browser tab
+
 ## [v2.6.0-rc.1](https://github.com/ohne-b/twitch-drops-miner/releases/tag/v2.6.0-rc.1) — 2026-12-21
 
 - add an optional “Skip drops with insufficient time” setting in Mining Preferences, off by default. Skipped rewards stay visible in Campaigns with an explanation ([#151](https://github.com/ohne-b/twitch-drops-miner/pull/151))
