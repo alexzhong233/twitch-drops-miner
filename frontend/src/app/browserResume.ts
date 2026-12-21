@@ -1,15 +1,19 @@
-// Reconnect after suspension; the server, not a retained phone view, owns current state.
-export function onBrowserResume(resume: () => void): () => void {
+export function onBrowserResume(resume: (restored: boolean) => void): () => void {
   let frame: number | undefined;
+  let fromCache = false;
   const schedule = () => {
     if (document.visibilityState !== 'visible' || frame !== undefined) return;
     frame = requestAnimationFrame(() => {
       frame = undefined;
-      if (document.visibilityState === 'visible') resume();
+      if (document.visibilityState !== 'visible') return;
+      resume(fromCache);
+      fromCache = false;
     });
   };
   const restored = (event: PageTransitionEvent) => {
-    if (event.persisted) schedule();
+    if (!event.persisted) return;
+    fromCache = true;
+    schedule();
   };
   document.addEventListener('visibilitychange', schedule);
   window.addEventListener('pageshow', restored);

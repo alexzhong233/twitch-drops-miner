@@ -531,7 +531,9 @@ embed it and run without a build tool/runtime companion. Production builds never
   buttons or installation guidance inside the app. Dashboard password protection remains
   optional and off by default, including over HTTPS. Desktop continues to use native IPC.
   On browser foreground/BFCache restoration, refresh both account overview and selected-account
-  sockets, retaining navigation and drafts and fencing stale replies. Respect all four safe-area
+  sockets, retaining navigation and drafts and fencing stale replies. Request in-place resync
+  for connected tabs without showing connection loss. Reconnect on BFCache restore or a lost
+  connection and keep commands disabled until hydrated. Respect all four safe-area
   insets, including dialogs, popovers and the bottom navigation. The compact header stays
   at the top viewport edge and paints its top safe-area inset with the same opaque background;
   theme-color hints match it. Retain explicit sticky positioning for WebKit's edge-color
