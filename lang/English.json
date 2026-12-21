@@ -302,6 +302,7 @@
             "show_progress_time": "Show watched / required time",
             "show_progress_countdown": "Show countdown",
             "progress_countdown": "~{time} left",
+            "progress_countdown_waiting": "Waiting for progress",
             "progress_countdown_label": "Estimated time remaining: {time}",
             "progress_countdown_help": "Choose any combination, or turn all three off. The countdown estimates remaining watch time, not when a drop will be claimed. It ticks only while automatically mining that reward and adjusts when progress updates. Other rewards show their remaining watch time without ticking.",
             "progress_time_format": "Progress time format",

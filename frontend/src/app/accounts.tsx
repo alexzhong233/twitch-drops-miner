@@ -278,8 +278,12 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     const online = () => socket.connect();
     window.addEventListener('offline', offline);
     window.addEventListener('online', online);
-    const stopResume = onBrowserResume(() => {
+    const stopResume = onBrowserResume((restored) => {
       if (disposed || !navigator.onLine) return;
+      if (!restored && socket.connected) {
+        socket.emit('state_resync');
+        return;
+      }
       setConnected(false);
       socket.disconnect().connect();
     });

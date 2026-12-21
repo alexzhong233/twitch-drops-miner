@@ -179,6 +179,7 @@ struct Mining {
     playback: Option<Playback>,
     next_playback: Instant,
     watch_failures: u8,
+    watch_progress: Option<watching::WatchProgress>,
     epoch: u64,
     refresh: bool,
     channels_dirty: bool,
@@ -289,6 +290,7 @@ impl Mining {
             playback: None,
             next_playback: now,
             watch_failures: 0,
+            watch_progress: None,
             epoch: 0,
             refresh: true,
             channels_dirty: false,
@@ -395,6 +397,7 @@ impl Mining {
             self.channels_loaded = false;
             self.watching = None;
             self.watch_started = Instant::now();
+            self.watch_progress = None;
             self.last_progress = None;
             self.watch_failures = 0;
             self.manual = None;
@@ -974,6 +977,7 @@ impl Mining {
                     self.watch_failures = 0;
                     self.next_watch = at + WATCH_INTERVAL;
                     self.poll_at = Some(at + PROGRESS_DELAY);
+                    self.check_watch_progress(channel.identity.id, &settings);
                     None
                 } else {
                     self.refresh_channels.insert(channel.identity.id, now);
