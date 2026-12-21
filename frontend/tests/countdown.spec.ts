@@ -98,7 +98,8 @@ test('countdown ticks, pauses, corrects, survives navigation and bounds stale es
   await page.getByRole('link', { name: 'Mining', exact: true }).first().click();
   await expect(remaining).toHaveText('~00:11:45 left');
   await page.clock.runFor(300000);
-  await expect(remaining).toHaveText('~00:11:01 left');
+  await expect(mining.getByText('Waiting for progress')).toBeVisible();
+  await expect(remaining).toHaveCount(0);
   await request.post('/__test/event', {
     headers,
     data: {

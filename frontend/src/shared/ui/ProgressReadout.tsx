@@ -6,6 +6,7 @@ import {
   countdownSeconds,
   formatCountdown,
   formatProgressTime,
+  waitingForProgress,
 } from '../lib/progress';
 import type { Progress } from '../lib/types';
 
@@ -46,12 +47,14 @@ export function ProgressReadout({
   const percentage = settings?.show_progress_percentage && percent !== null ? `${percent}%` : '';
   const label = time && percentage ? `${time} (${percentage})` : time || percentage;
   if (!label && !showCountdown) return null;
+  const now = performance.now();
   const seconds =
     percent === null
       ? null
       : clock
-        ? countdownSeconds(clock, performance.now())
+        ? countdownSeconds(clock, now)
         : Math.max(0, progress.required_minutes - (progress.confirmed_minutes ?? 0)) * 60;
+  const waiting = clock && seconds !== null && waitingForProgress(clock, now);
   return (
     <div
       className={`flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[13px] tabular-nums ${className}`}
@@ -64,20 +67,23 @@ export function ProgressReadout({
           {label}
         </span>
       )}
-      {showCountdown && (
-        <span
-          title={t('progress_countdown_help')}
-          aria-label={
-            seconds === null
-              ? t('progress_unknown')
-              : t('progress_countdown_label', { time: formatCountdown(seconds) })
-          }
-        >
-          {seconds === null
-            ? '--:--:--'
-            : t('progress_countdown', { time: formatCountdown(seconds) })}
-        </span>
-      )}
+      {showCountdown &&
+        (waiting ? (
+          <span>{t('progress_countdown_waiting')}</span>
+        ) : (
+          <span
+            title={t('progress_countdown_help')}
+            aria-label={
+              seconds === null
+                ? t('progress_unknown')
+                : t('progress_countdown_label', { time: formatCountdown(seconds) })
+            }
+          >
+            {seconds === null
+              ? '--:--:--'
+              : t('progress_countdown', { time: formatCountdown(seconds) })}
+          </span>
+        ))}
     </div>
   );
 }

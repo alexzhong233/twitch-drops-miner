@@ -39,6 +39,15 @@ export interface Countdown {
   startedAt: number | null;
 }
 
+export function waitingForProgress(clock: Countdown, now: number): boolean {
+  // Allow for normal jitter around the next minute before replacing the estimate.
+  return (
+    clock.startedAt !== null &&
+    clock.sourceSeconds > 0 &&
+    clock.sourceSeconds - clock.seconds + (now - clock.startedAt) / 1000 >= 90
+  );
+}
+
 export function countdownSeconds(countdown: Countdown, now: number): number {
   const elapsed =
     countdown.startedAt === null ? 0 : Math.max(0, (now - countdown.startedAt) / 1000);

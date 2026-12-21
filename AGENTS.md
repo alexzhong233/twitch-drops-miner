@@ -345,6 +345,10 @@ embed it and run without a build tool/runtime companion. Production builds never
   watched. Avoidance survives renewal only for the same account. Manual choices are never
   avoided and their failures never start avoidance; cache
   clear or logout forget it.
+  After five acknowledged automatic watch intervals with the same eligible reward and
+  unchanged confirmed minutes, refresh inventory and discovery, invalidate the beacon
+  address and use the same stream cooldown. Reset on pause, stream or reward change and
+  confirmed movement. Never count manual watches, estimates or duplicate reports as advances.
   Late request results cannot overwrite newer
   account/stream events or restore invalidated beacon addresses.
   Successful inventory refreshes clear stale estimate ceilings on refreshed and retained
@@ -615,7 +619,8 @@ embed it and run without a build tool/runtime companion. Production builds never
   state, never an unsaved pause draft. Freeze on pause/disconnect; preserve
   the clock across navigation and reset for new accounts, server instances, rewards or progress
   corrections. Interpolate at most 59 seconds beyond a core estimate, including background tabs;
-  subsequent minutes require core updates. Other rewards show static confirmed remaining time.
+  subsequent minutes require core updates. Show Waiting for progress after 90 running seconds
+  without a new estimate. Other rewards show static confirmed remaining time.
   Keep countdown help in the existing info popover and all display preferences out of copying.
   Render strings as React text, validate external links/artwork, expand Twitch image placeholders.
   No injected HTML or CDN scripts. Art provides safe missing/broken-image fallbacks.

@@ -1,6 +1,51 @@
 use super::*;
 
+pub(super) struct WatchProgress {
+    drop_id: String,
+    minutes: u32,
+    unchanged: u8,
+}
+
 impl Mining {
+    // Successful beacons and fresh timestamps can mask a stuck Twitch counter.
+    // Sample once per acknowledged watch, independent of poll and PubSub frequency.
+    pub(super) fn check_watch_progress(&mut self, channel: u64, settings: &Settings) {
+        let Some((_, drop)) = self.active_drop(settings, Utc::now()).filter(|(c, d)| {
+            self.manual.is_none() && d.confirmed_at.is_some() && c.prerequisites_met(d)
+        }) else {
+            self.watch_progress = None;
+            return;
+        };
+        let unchanged = self
+            .watch_progress
+            .as_ref()
+            .filter(|p| p.drop_id == drop.id && p.minutes == drop.confirmed_minutes)
+            .map_or(0, |p| p.unchanged + 1);
+        if unchanged < 5 {
+            self.watch_progress = Some(WatchProgress {
+                drop_id: drop.id.clone(),
+                minutes: drop.confirmed_minutes,
+                unchanged,
+            });
+            return;
+        }
+
+        tracing::warn!(
+            channel,
+            "No progress after five watch intervals; refreshing and reselecting"
+        );
+        self.watch_progress = None;
+        self.refresh = true;
+        self.channels_dirty = true;
+        let now = Instant::now();
+        self.avoided.insert(channel, now + FAILED_CHANNEL_COOLDOWN);
+        // Even a sole eligible stream gets a fresh beacon address.
+        if let Some(current) = self.channels.iter_mut().find(|c| c.identity.id == channel) {
+            current.beacon_url = None;
+            self.beacon_events.insert(channel, now);
+        }
+    }
+
     pub(super) fn watch_channel(&self, settings: &Settings) -> Option<&Channel> {
         if settings.mining_paused || self.claim_wait.is_some() {
             return None;
@@ -295,6 +340,7 @@ impl Mining {
             self.cancel_watch();
             // Fence completed requests from before this pause/resume transition.
             self.watch_started = Instant::now();
+            self.watch_progress = None;
             if let Some(channel) = self.watching {
                 self.beacon_events.insert(channel, self.watch_started);
             }
@@ -345,6 +391,7 @@ impl Mining {
             self.next_playback = Instant::now();
             self.watching = next;
             self.watch_started = Instant::now();
+            self.watch_progress = None;
             self.watch_failures = 0;
             self.next_watch = Instant::now();
             self.poll_at = None;
