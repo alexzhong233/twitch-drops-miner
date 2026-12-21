@@ -95,6 +95,7 @@ export interface Settings {
   games_to_watch: string[];
   mining_paused: boolean;
   auto_claim_drops: boolean;
+  skip_insufficient_time: boolean;
   show_progress_percentage: boolean;
   show_progress_time: boolean;
   show_progress_countdown: boolean;
@@ -310,7 +311,8 @@ export type Eligibility =
   | 'prerequisite'
   | 'filtered'
   | 'unselected'
-  | 'awaiting_confirmation';
+  | 'awaiting_confirmation'
+  | 'insufficient_time';
 export interface PriorityContext {
   reason: 'saved_order' | 'short_event' | 'ending_soonest' | 'automatic_reward' | 'not_selected';
   deadline: string | null;

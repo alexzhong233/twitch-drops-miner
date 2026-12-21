@@ -330,6 +330,7 @@ pub enum Eligibility {
     Filtered,
     Unselected,
     AwaitingConfirmation,
+    InsufficientTime,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

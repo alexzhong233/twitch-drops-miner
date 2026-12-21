@@ -1,8 +1,11 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Duration, Utc};
 
-use crate::{config::fold, domain::Drop};
+use crate::{
+    config::fold,
+    domain::{Campaign, Drop},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum IgnoreReason {
@@ -35,6 +38,8 @@ impl IgnoreReason {
 pub struct DropPolicy {
     pub reasons: HashMap<String, IgnoreReason>,
     pub mineable: HashSet<String>,
+    pub insufficient_time: HashSet<String>,
+    pub needs_time_refresh: bool,
     remaining: HashMap<String, u32>,
     prerequisite_order: Vec<String>,
 }
@@ -46,12 +51,13 @@ pub struct WatchPriority {
 
 impl DropPolicy {
     pub fn evaluate(drops: &[Drop], keywords: &[String]) -> Self {
-        Self::for_targets(drops, keywords, |_| true)
+        Self::for_targets(drops, keywords, None, |_| true)
     }
 
     pub fn for_targets(
         drops: &[Drop],
         keywords: &[String],
+        timing: Option<(&Campaign, DateTime<Utc>)>,
         target: impl Fn(&Drop) -> bool,
     ) -> Self {
         let by_id: HashMap<_, _> = drops.iter().map(|d| (d.id.as_str(), d)).collect();
@@ -136,14 +142,91 @@ impl DropPolicy {
             })
             .map(|d| d.id.as_str())
             .collect();
+        if let Some((campaign, now)) = timing
+            && !useful.is_empty()
+        {
+            result.check_time(campaign, now, &by_id, &useful);
+            useful.retain(|id| !result.insufficient_time.contains(*id));
+        }
         while let Some(id) = useful.pop() {
             let drop = by_id[id];
             if drop.claimed || !result.mineable.insert(id.to_owned()) {
                 continue;
             }
+            // A watch-complete reward awaits claim reconciliation. Its old dependency
+            // chain cannot create new watch demand in the timing policy.
+            if timing.is_some() && drop.confirmed_minutes >= drop.required_minutes {
+                continue;
+            }
             useful.extend(drop.prerequisites.iter().map(String::as_str));
         }
         result
+    }
+
+    fn check_time(
+        &mut self,
+        campaign: &Campaign,
+        now: DateTime<Utc>,
+        drops: &HashMap<&str, &Drop>,
+        targets: &[&str],
+    ) {
+        // Use the longest prerequisite path, allowing independent branches to overlap.
+        // Only reject a target if it already failed to fit at the inventory request.
+        // A deadline crossed since then needs another account check first.
+        struct Finish {
+            checked: Option<DateTime<Utc>>,
+            current: Option<DateTime<Utc>>,
+            renew: bool,
+        }
+        let mut finishes: HashMap<&str, Finish> = HashMap::new();
+        for id in &self.prerequisite_order {
+            let drop = drops[id.as_str()];
+            let remaining = drop.required_minutes.saturating_sub(drop.confirmed_minutes);
+            if drop.claimed || remaining == 0 {
+                continue;
+            }
+            let end = campaign.ends_at.min(drop.ends_at);
+            let start = campaign.starts_at.max(drop.starts_at);
+            // Unknown or disputed counters contribute no watch cost to this lower bound.
+            let known = drop.confirmed_at.is_some() && !drop.progress_disputed;
+            let evidence = drop
+                .inventory_at
+                .filter(|at| known && now - *at <= Duration::minutes(5));
+            let mut checked = Some(start.max(evidence.unwrap_or(start)));
+            let mut current = Some(if known { start.max(now) } else { start });
+            let mut renew = evidence.is_some_and(|at| now - at >= Duration::minutes(4));
+            for parent in &drop.prerequisites {
+                if let Some(parent) = finishes.get(parent.as_str()) {
+                    checked = checked.zip(parent.checked).map(|(a, b)| a.max(b));
+                    current = current.zip(parent.current).map(|(a, b)| a.max(b));
+                    renew |= parent.renew;
+                }
+            }
+            let finish = |earliest: Option<DateTime<Utc>>, count_watch: bool| {
+                let minutes = if count_watch { remaining } else { 0 };
+                earliest?
+                    .checked_add_signed(Duration::minutes(i64::from(minutes)))
+                    .filter(|time| *time <= end)
+            };
+            finishes.insert(
+                id.as_str(),
+                Finish {
+                    checked: finish(checked, evidence.is_some()),
+                    current: finish(current, known),
+                    renew,
+                },
+            );
+        }
+        for &id in targets {
+            if let Some(finish) = finishes.get(id) {
+                if finish.checked.is_none() {
+                    self.insufficient_time.insert(id.to_owned());
+                    self.needs_time_refresh |= finish.renew;
+                } else if finish.current.is_none() {
+                    self.needs_time_refresh = true;
+                }
+            }
+        }
     }
 
     pub fn watch_deadlines(

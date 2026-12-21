@@ -115,6 +115,7 @@
   "settings": {
     "mining_paused": false,
     "auto_claim_drops": true,
+    "skip_insufficient_time": false,
     "show_progress_percentage": false,
     "show_progress_time": true,
     "show_progress_countdown": false,

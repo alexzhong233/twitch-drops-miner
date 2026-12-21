@@ -290,7 +290,7 @@ async fn copying_preferences_preserves_target_pause_display_connection_and_claim
         .update_settings(
             json!({"games_to_watch":["Rust"],"auto_claim_drops":false,"inventory_list_view":true,
                 "progress_time_format":"hours_minutes", "show_progress_time":false,
-                "show_progress_countdown":true}),
+                "show_progress_countdown":true,"skip_insufficient_time":true}),
         )
         .await
         .unwrap();
@@ -311,6 +311,7 @@ async fn copying_preferences_preserves_target_pause_display_connection_and_claim
     let settings = second.settings.read().await.clone();
     assert_eq!(settings.games_to_watch, ["Rust"]);
     assert!(settings.mining_paused && settings.auto_claim_drops);
+    assert!(settings.skip_insufficient_time);
     assert!(!settings.inventory_list_view);
     assert!(settings.show_progress_time);
     assert!(!settings.show_progress_countdown);

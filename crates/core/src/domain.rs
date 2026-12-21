@@ -138,6 +138,7 @@ pub struct Drop {
     pub estimated_minutes: u32,
     pub confirmed_at: Option<DateTime<Utc>>,
     // Runtime evidence only; never included in saved history or completion records.
+    pub inventory_at: Option<DateTime<Utc>>,
     pub reported_minutes: Option<u32>,
     pub progress_disputed: bool,
     pub claimed: bool,
@@ -201,6 +202,7 @@ impl Drop {
             confirmed_minutes,
             estimated_minutes: 0,
             confirmed_at: account.map(|_| now),
+            inventory_at: account.map(|_| now),
             reported_minutes: None,
             progress_disputed: false,
             claimed,
@@ -264,6 +266,7 @@ impl Drop {
             // An older request or public metadata cannot replace account evidence.
             self.confirmed_minutes = previous.confirmed_minutes;
             self.confirmed_at = previous.confirmed_at;
+            self.inventory_at = previous.inventory_at;
             self.estimated_minutes = previous.estimated_minutes;
             self.claimed = previous.claimed;
             self.claimed_at = previous.claimed_at;
@@ -463,9 +466,12 @@ impl Campaign {
     }
 
     pub fn mining_policy(&self, settings: &Settings, now: DateTime<Utc>) -> DropPolicy {
-        DropPolicy::for_targets(&self.drops, &settings.drop_name_blacklist, |drop| {
-            now < drop.ends_at && self.wanted_drop(drop, settings)
-        })
+        DropPolicy::for_targets(
+            &self.drops,
+            &settings.drop_name_blacklist,
+            settings.skip_insufficient_time.then_some((self, now)),
+            |drop| now < drop.ends_at && self.wanted_drop(drop, settings),
+        )
     }
 
     fn wanted_drop(&self, drop: &Drop, settings: &Settings) -> bool {
@@ -676,6 +682,8 @@ impl Campaign {
             Eligibility::Claimed
         } else if self.expired(now) || drop.ends_at <= now {
             Eligibility::Expired
+        } else if policy.insufficient_time.contains(&drop.id) {
+            Eligibility::InsufficientTime
         } else if self.upcoming(now) || now < drop.starts_at {
             Eligibility::Upcoming
         } else if policy.reasons.contains_key(&drop.id) {
@@ -756,7 +764,8 @@ impl Campaign {
             .filter(|d| d.watch_reward())
             .map(|drop| {
                 let reason = policy.reasons.get(&drop.id);
-                let mineable = policy.mineable.contains(&drop.id);
+                let mineable = policy.mineable.contains(&drop.id)
+                    && !mining_policy.insufficient_time.contains(&drop.id);
                 DropView {
                     eligibility: self.eligibility(drop, settings, now, &mining_policy),
                     prerequisites: drop.prerequisites.clone(),
@@ -1144,6 +1153,120 @@ mod tests {
         Settings::default()
             .patched(&json!({"games_to_watch":["Rust"]}))
             .unwrap()
+    }
+
+    fn timed_drop(id: &str, parents: &[&str], minutes: u32) -> Value {
+        let mut drop = raw_drop(id, parents);
+        drop["self"] = json!({"isClaimed":false,"currentMinutesWatched":minutes});
+        drop
+    }
+
+    #[test]
+    fn insufficient_time_keeps_shared_and_earlier_rewards_and_uses_confirmed_minutes() {
+        let mut c = campaign(vec![
+            timed_drop("first", &[], 40),
+            timed_drop("late", &["first"], 0),
+            timed_drop("fits", &["first"], 10),
+        ]);
+        c.ends_at = now() + Duration::minutes(70);
+        c.drops[1].estimated_minutes = 12;
+        let mut settings = selected();
+        assert!(!settings.skip_insufficient_time);
+        assert_eq!(c.mining_policy(&settings, now()).mineable.len(), 3);
+        settings.skip_insufficient_time = true;
+        let view = c.view(&settings, now());
+        assert_eq!(view.drops[1].eligibility, Eligibility::InsufficientTime);
+        assert!(view.drops[1].is_skipped && !view.drops[1].is_claimed);
+        assert_eq!(view.drops[2].eligibility, Eligibility::Prerequisite);
+        let queue = wanted_items(std::slice::from_ref(&c), &settings, now());
+        assert_eq!(
+            queue[0].campaigns[0]
+                .drops
+                .iter()
+                .map(|d| d.id.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "fits"]
+        );
+        c.ends_at += Duration::minutes(10);
+        assert_eq!(c.mining_policy(&settings, now()).mineable.len(), 3);
+        c.drops[0].ends_at = now() + Duration::minutes(19);
+        assert!(!c.can_mine(&settings, now()));
+        assert!(wanted_items(&[c], &settings, now()).is_empty());
+    }
+
+    #[test]
+    fn insufficient_time_completed_successor_does_not_restore_impossible_watch() {
+        let mut c = campaign(vec![
+            timed_drop("first", &[], 0),
+            timed_drop("earned", &["first"], 60),
+        ]);
+        let settings = Settings {
+            skip_insufficient_time: true,
+            ..selected()
+        };
+        c.ends_at = now() + Duration::minutes(10);
+        c.drops[1].claim_id = Some("issued".into());
+        for kind in ["DIRECT_ENTITLEMENT", "BADGE"] {
+            c.drops[0].benefits[0].kind = kind.into();
+            let mut settings = settings.clone();
+            settings.mining_benefits.insert("BADGE".into(), false);
+            assert!(!c.can_mine(&settings, now()));
+            assert!(wanted_items(std::slice::from_ref(&c), &settings, now()).is_empty());
+            let view = c.view(&settings, now());
+            assert_eq!(view.drops[1].eligibility, Eligibility::AwaitingClaim);
+            assert!(view.drops[1].can_claim && !view.finished);
+        }
+    }
+
+    #[test]
+    fn insufficient_time_partial_inventory_cannot_renew_prerequisite_evidence() {
+        let mut c = campaign(vec![
+            raw_drop("parent", &[]),
+            timed_drop("target", &["parent"], 5),
+        ]);
+        let settings = Settings {
+            skip_insufficient_time: true,
+            ..selected()
+        };
+        let previous = campaign(vec![timed_drop("parent", &[], 0)]);
+        c.drops[0].reconcile_inventory(&previous.drops[0], now() + Duration::minutes(3));
+        c.drops[1].inventory_at = Some(now() + Duration::minutes(3));
+        c.ends_at = now() + Duration::minutes(100);
+        let policy = c.mining_policy(&settings, now() + Duration::minutes(4));
+        assert!(policy.insufficient_time.contains("target"));
+        assert!(policy.mineable.contains("parent"));
+        assert!(policy.needs_time_refresh);
+    }
+
+    #[test]
+    fn insufficient_time_requires_fresh_evidence_and_reconsiders_progress() {
+        let mut c = campaign(vec![timed_drop("known", &[], 10), raw_drop("unknown", &[])]);
+        let settings = Settings {
+            skip_insufficient_time: true,
+            ..selected()
+        };
+        c.ends_at = now() + Duration::minutes(50);
+        let later = now() + Duration::minutes(1);
+        let pending = c.mining_policy(&settings, later);
+        assert!(pending.needs_time_refresh && pending.mineable.contains("known"));
+        c.drops[0].inventory_at = Some(later);
+        let checked = c.mining_policy(&settings, later);
+        assert!(checked.insufficient_time.contains("known"));
+        assert!(checked.mineable.contains("unknown"));
+        let stale = c.mining_policy(&settings, later + Duration::minutes(6));
+        assert!(stale.needs_time_refresh && stale.mineable.contains("known"));
+        c.drops[0].progress_disputed = true;
+        assert!(c.mining_policy(&settings, later).mineable.contains("known"));
+        c.drops[0].confirm(11, later);
+        assert!(c.mining_policy(&settings, later).mineable.contains("known"));
+        c.drops[0].starts_at = later + Duration::minutes(1);
+        assert!(
+            c.mining_policy(&settings, later)
+                .insufficient_time
+                .contains("known")
+        );
+        c.drops[0].claim_id = Some("issued".into());
+        assert!(c.drops[0].can_claim(c.ends_at, later));
     }
     fn channel() -> Channel {
         Channel {
