@@ -449,12 +449,11 @@ impl Mining {
             && now >= self.next_progress_refresh
         {
             self.next_time_check = now + Duration::from_secs(30);
-            if self.campaigns.iter().filter(|c| c.active(wall)).any(|c| {
-                let policy = c.mining_policy(settings, wall);
-                policy.needs_time_refresh
-                    || (!policy.insufficient_time.is_empty()
-                        && now.duration_since(self.last_inventory) >= Duration::from_secs(240))
-            }) {
+            if self
+                .campaigns
+                .iter()
+                .any(|c| c.active(wall) && c.mining_policy(settings, wall).needs_time_refresh)
+            {
                 self.request_progress_refresh();
             }
         }

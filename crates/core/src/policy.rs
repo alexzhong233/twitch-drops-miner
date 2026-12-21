@@ -153,6 +153,11 @@ impl DropPolicy {
             if drop.claimed || !result.mineable.insert(id.to_owned()) {
                 continue;
             }
+            // A watch-complete reward awaits claim reconciliation. Its old dependency
+            // chain cannot create new watch demand in the timing policy.
+            if timing.is_some() && drop.confirmed_minutes >= drop.required_minutes {
+                continue;
+            }
             useful.extend(drop.prerequisites.iter().map(String::as_str));
         }
         result
@@ -168,7 +173,12 @@ impl DropPolicy {
         // Use the longest prerequisite path, allowing independent branches to overlap.
         // Only reject a target if it already failed to fit at the inventory request.
         // A deadline crossed since then needs another account check first.
-        let mut finishes: HashMap<&str, [Option<DateTime<Utc>>; 2]> = HashMap::new();
+        struct Finish {
+            checked: Option<DateTime<Utc>>,
+            current: Option<DateTime<Utc>>,
+            renew: bool,
+        }
+        let mut finishes: HashMap<&str, Finish> = HashMap::new();
         for id in &self.prerequisite_order {
             let drop = drops[id.as_str()];
             let remaining = drop.required_minutes.saturating_sub(drop.confirmed_minutes);
@@ -177,38 +187,44 @@ impl DropPolicy {
             }
             let end = campaign.ends_at.min(drop.ends_at);
             let start = campaign.starts_at.max(drop.starts_at);
-            let finish = |at: Option<DateTime<Utc>>, index: usize| {
-                let mut earliest = start.max(at.unwrap_or(start));
-                for parent in &drop.prerequisites {
-                    if let Some(times) = finishes.get(parent.as_str()) {
-                        earliest = earliest.max(times[index]?);
-                    }
-                }
-                let cost = Duration::minutes(if at.is_some() {
-                    i64::from(remaining)
-                } else {
-                    0
-                });
-                earliest
-                    .checked_add_signed(cost)
-                    .filter(|time| *time <= end)
-            };
             // Unknown or disputed counters contribute no watch cost to this lower bound.
             let known = drop.confirmed_at.is_some() && !drop.progress_disputed;
             let evidence = drop
                 .inventory_at
                 .filter(|at| known && now - *at <= Duration::minutes(5));
-            let checked = finish(evidence, 0);
-            let current = finish(known.then_some(now), 1);
-            finishes.insert(id.as_str(), [checked, current]);
+            let mut checked = Some(start.max(evidence.unwrap_or(start)));
+            let mut current = Some(if known { start.max(now) } else { start });
+            let mut renew = evidence.is_some_and(|at| now - at >= Duration::minutes(4));
+            for parent in &drop.prerequisites {
+                if let Some(parent) = finishes.get(parent.as_str()) {
+                    checked = checked.zip(parent.checked).map(|(a, b)| a.max(b));
+                    current = current.zip(parent.current).map(|(a, b)| a.max(b));
+                    renew |= parent.renew;
+                }
+            }
+            let finish = |earliest: Option<DateTime<Utc>>, count_watch: bool| {
+                let minutes = if count_watch { remaining } else { 0 };
+                earliest?
+                    .checked_add_signed(Duration::minutes(i64::from(minutes)))
+                    .filter(|time| *time <= end)
+            };
+            finishes.insert(
+                id.as_str(),
+                Finish {
+                    checked: finish(checked, evidence.is_some()),
+                    current: finish(current, known),
+                    renew,
+                },
+            );
         }
         for &id in targets {
-            match finishes.get(id) {
-                Some([None, _]) => {
+            if let Some(finish) = finishes.get(id) {
+                if finish.checked.is_none() {
                     self.insufficient_time.insert(id.to_owned());
+                    self.needs_time_refresh |= finish.renew;
+                } else if finish.current.is_none() {
+                    self.needs_time_refresh = true;
                 }
-                Some([Some(_), None]) => self.needs_time_refresh = true,
-                _ => {}
             }
         }
     }

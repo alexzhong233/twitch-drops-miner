@@ -1195,6 +1195,50 @@ mod tests {
     }
 
     #[test]
+    fn insufficient_time_completed_successor_does_not_restore_impossible_watch() {
+        let mut c = campaign(vec![
+            timed_drop("first", &[], 0),
+            timed_drop("earned", &["first"], 60),
+        ]);
+        let settings = Settings {
+            skip_insufficient_time: true,
+            ..selected()
+        };
+        c.ends_at = now() + Duration::minutes(10);
+        c.drops[1].claim_id = Some("issued".into());
+        for kind in ["DIRECT_ENTITLEMENT", "BADGE"] {
+            c.drops[0].benefits[0].kind = kind.into();
+            let mut settings = settings.clone();
+            settings.mining_benefits.insert("BADGE".into(), false);
+            assert!(!c.can_mine(&settings, now()));
+            assert!(wanted_items(std::slice::from_ref(&c), &settings, now()).is_empty());
+            let view = c.view(&settings, now());
+            assert_eq!(view.drops[1].eligibility, Eligibility::AwaitingClaim);
+            assert!(view.drops[1].can_claim && !view.finished);
+        }
+    }
+
+    #[test]
+    fn insufficient_time_partial_inventory_cannot_renew_prerequisite_evidence() {
+        let mut c = campaign(vec![
+            raw_drop("parent", &[]),
+            timed_drop("target", &["parent"], 5),
+        ]);
+        let settings = Settings {
+            skip_insufficient_time: true,
+            ..selected()
+        };
+        let previous = campaign(vec![timed_drop("parent", &[], 0)]);
+        c.drops[0].reconcile_inventory(&previous.drops[0], now() + Duration::minutes(3));
+        c.drops[1].inventory_at = Some(now() + Duration::minutes(3));
+        c.ends_at = now() + Duration::minutes(100);
+        let policy = c.mining_policy(&settings, now() + Duration::minutes(4));
+        assert!(policy.insufficient_time.contains("target"));
+        assert!(policy.mineable.contains("parent"));
+        assert!(policy.needs_time_refresh);
+    }
+
+    #[test]
     fn insufficient_time_requires_fresh_evidence_and_reconsiders_progress() {
         let mut c = campaign(vec![timed_drop("known", &[], 10), raw_drop("unknown", &[])]);
         let settings = Settings {
