@@ -74,7 +74,9 @@ test('countdown ticks, pauses, corrects, survives navigation and bounds stale es
 }) => {
   await request.post('/__test/reset', { headers, data: {} });
   await request.post('/api/settings', { headers, data: { show_progress_countdown: true } });
-  await page.clock.install();
+  const start = Date.now();
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(start + 1000);
   await page.goto('/');
   const mining = page.locator('section[aria-labelledby="mining-heading"]');
   const remaining = mining.getByText(/~\d+:\d{2}:\d{2} left/);
@@ -82,12 +84,16 @@ test('countdown ticks, pauses, corrects, survives navigation and bounds stale es
   await page.clock.runFor(5000);
   await expect(remaining).toHaveText('~00:11:55 left');
   await page.getByRole('button', { name: 'Pause mining', exact: true }).click();
+  await page.clock.runFor(500);
+  await expect(page.getByRole('heading', { name: 'Paused', exact: true })).toBeVisible();
   await expect
     .poll(async () => (await (await request.get('/api/settings')).json()).mining_paused)
     .toBe(true);
   await page.clock.runFor(5000);
   await expect(remaining).toHaveText('~00:11:55 left');
   await page.getByRole('button', { name: 'Resume mining', exact: true }).click();
+  await page.clock.runFor(500);
+  await expect(page.getByRole('heading', { name: 'Now mining', exact: true })).toBeVisible();
   await expect
     .poll(async () => (await (await request.get('/api/settings')).json()).mining_paused)
     .toBe(false);
@@ -97,7 +103,12 @@ test('countdown ticks, pauses, corrects, survives navigation and bounds stale es
   await page.clock.runFor(5000);
   await page.getByRole('link', { name: 'Mining', exact: true }).first().click();
   await expect(remaining).toHaveText('~00:11:45 left');
-  await page.clock.runFor(300000);
+  // Advance the readout without expiring Socket.IO's heartbeat on the real fixture.
+  await page.evaluate(() => {
+    const now = performance.now.bind(performance);
+    performance.now = () => now() + 300000;
+  });
+  await page.clock.runFor(1000);
   await expect(mining.getByText('Waiting for progress')).toBeVisible();
   await expect(remaining).toHaveCount(0);
   await request.post('/__test/event', {
