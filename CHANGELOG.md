@@ -1,5 +1,11 @@
 # Changelog
 
+## [v2.5.2](https://github.com/ohne-b/twitch-drops-miner/releases/tag/v2.5.2) — 2026-12-21
+
+- retry automatic mining when confirmed progress stalls and switch streams when another eligible one is available ([#149](https://github.com/ohne-b/twitch-drops-miner/pull/149))
+- show “Waiting for progress” when the countdown has no new estimate for 90 seconds
+- refresh the dashboard silently when returning to a connected browser tab
+
 ## [v2.5.1](https://github.com/ohne-b/twitch-drops-miner/releases/tag/v2.5.1) — 2026-11-22
 
 - switch to Sunkwi's new Twitch Drops catalog endpoint ([#144](https://github.com/ohne-b/twitch-drops-miner/pull/144))
