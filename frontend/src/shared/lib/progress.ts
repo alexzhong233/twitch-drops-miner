@@ -35,24 +35,23 @@ export function confirmedPercent(
 export interface Countdown {
   key: string;
   sourceSeconds: number;
-  seconds: number;
+  elapsedMs: number;
   startedAt: number | null;
+}
+
+function runningTime(clock: Countdown, now: number): number {
+  return clock.elapsedMs + (clock.startedAt === null ? 0 : Math.max(0, now - clock.startedAt));
 }
 
 export function waitingForProgress(clock: Countdown, now: number): boolean {
   // Allow for normal jitter around the next minute before replacing the estimate.
-  return (
-    clock.startedAt !== null &&
-    clock.sourceSeconds > 0 &&
-    clock.sourceSeconds - clock.seconds + (now - clock.startedAt) / 1000 >= 90
-  );
+  return clock.startedAt !== null && clock.sourceSeconds > 0 && runningTime(clock, now) >= 90_000;
 }
 
 export function countdownSeconds(countdown: Countdown, now: number): number {
-  const elapsed =
-    countdown.startedAt === null ? 0 : Math.max(0, (now - countdown.startedAt) / 1000);
   // Interpolate only within one minute; further progress must come from the miner.
-  return Math.ceil(Math.max(0, countdown.sourceSeconds - 59, countdown.seconds - elapsed));
+  const elapsed = Math.min(59, runningTime(countdown, now) / 1000);
+  return Math.ceil(Math.max(0, countdown.sourceSeconds - elapsed));
 }
 
 export function updateCountdown(
@@ -64,11 +63,11 @@ export function updateCountdown(
 ): Countdown | null {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return null;
   if (!previous || previous.key !== key || previous.sourceSeconds !== seconds)
-    return { key, sourceSeconds: seconds, seconds, startedAt: running ? now : null };
+    return { key, sourceSeconds: seconds, elapsedMs: 0, startedAt: running ? now : null };
   if (running === (previous.startedAt !== null)) return previous;
   return {
     ...previous,
-    seconds: countdownSeconds(previous, now),
+    elapsedMs: runningTime(previous, now),
     startedAt: running ? now : null,
   };
 }
