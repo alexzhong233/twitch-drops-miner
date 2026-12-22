@@ -25,6 +25,19 @@ Telegram, HTTPS and troubleshooting.
 > hosting and services for other users aren't supported. Twitch changes can break compatibility.
 > Not affiliated with Twitch in any way.
 
+## Support and more projects
+
+[See all my projects](https://ohne-b.github.io/)
+
+<details>
+<summary>Support Twitch Drops Miner with Monero (XMR)</summary>
+
+![Donate with XMR on Monero](https://raw.githubusercontent.com/ohne-b/crosshair-rs/11638d439e4b44b76ffb50af5f5bc0bf87fcd95c/website/public/assets/donate-xmr-monero.svg)
+
+`841qM7QZEutVqxLPwMf2iqPUoGxDVUWpKPQYETyqnRChTRfPFkkxL3vZCc38dvzZHZEkSUVV3hHfgAMtHcZcEKnPU4An1Eg`
+
+</details>
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development, testing and review requirements.
