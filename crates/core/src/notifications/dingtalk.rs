@@ -570,7 +570,9 @@ impl Dingtalk {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15));
-        if !effective_proxy.is_empty() {
+        if bypass_proxy {
+            builder = builder.no_proxy();
+        } else if !effective_proxy.is_empty() {
             builder = builder
                 .proxy(reqwest::Proxy::all(effective_proxy).map_err(|_| DingtalkError::Delivery)?);
         }
@@ -943,7 +945,9 @@ mod tests {
         assert!(reloaded.client("not-a-valid-proxy://:::", true).is_ok());
         // When bypass_proxy is false, client() attempts to apply the configured proxy.
         assert_eq!(
-            reloaded.client("not-a-valid-proxy://:::", false).unwrap_err(),
+            reloaded
+                .client("not-a-valid-proxy://:::", false)
+                .unwrap_err(),
             DingtalkError::Delivery
         );
     }
