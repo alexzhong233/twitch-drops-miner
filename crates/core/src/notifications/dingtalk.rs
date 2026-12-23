@@ -11,7 +11,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::AtomicBool,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -120,8 +120,8 @@ struct Config {
 ///
 /// Enforces HTTPS-only, the official DingTalk OpenAPI host allowlist,
 /// `/robot/send` path, non-empty `access_token` query parameter, no userinfo or
-/// non-default port, rejects CR/LF and other control characters, and strips any
-/// URL fragment.
+/// non-default port, rejects CR/LF and other control characters, strips any
+/// pre-existing `timestamp` / `sign` query parameters, and strips any URL fragment.
 fn normalize_url(raw: &str) -> Option<String> {
     if raw.is_empty()
         || raw.len() > MAX_URL_LEN
@@ -140,11 +140,23 @@ fn normalize_url(raw: &str) -> Option<String> {
     {
         return None;
     }
-    let has_token = parsed
+    let kept_pairs: Vec<(String, String)> = parsed
         .query_pairs()
+        .filter(|(k, _)| k != "timestamp" && k != "sign")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
+    let has_token = kept_pairs
+        .iter()
         .any(|(k, v)| k == "access_token" && !v.trim().is_empty());
     if !has_token {
         return None;
+    }
+    parsed.set_query(None);
+    {
+        let mut query = parsed.query_pairs_mut();
+        for (k, v) in kept_pairs {
+            query.append_pair(&k, &v);
+        }
     }
     parsed.set_fragment(None);
     Some(parsed.to_string())
@@ -470,15 +482,16 @@ impl Dingtalk {
             } else {
                 normalize_url(raw_url).ok_or(DingtalkError::Invalid)?
             };
+            let raw_secret = update.secret.trim();
             let secret = if update.clear_secret {
                 String::new()
-            } else if update.secret.is_empty() {
+            } else if raw_secret.is_empty() {
                 state.config.secret.clone()
             } else {
-                if !valid_secret(&update.secret) {
+                if !valid_secret(raw_secret) {
                     return Err(DingtalkError::Invalid);
                 }
-                update.secret
+                raw_secret.to_owned()
             };
             Config {
                 enabled: update.enabled,
@@ -613,19 +626,13 @@ impl Dingtalk {
             let resp_body = read_bounded_body(response).await?;
             check_dingtalk_response(status, &resp_body)
         };
-        let result = tokio::select! { biased;
+        tokio::select! { biased;
             _ = shutdown.cancelled() => Err(DingtalkError::Cancelled),
             _ = cancel.cancelled() => Err(DingtalkError::Cancelled),
             outcome = tokio::time::timeout(Duration::from_secs(55), operation) => {
                 outcome.unwrap_or(Err(DingtalkError::Delivery))
             }
-        };
-        match result {
-            Ok(()) => self.failed.store(false, Ordering::SeqCst),
-            Err(DingtalkError::Delivery) => self.failed.store(true, Ordering::SeqCst),
-            Err(_) => {}
         }
-        result
     }
 
     pub async fn send_claim(
@@ -728,6 +735,16 @@ mod tests {
         );
         assert_eq!(
             normalize_url(&with_fragment).as_deref(),
+            Some(valid.as_str())
+        );
+
+        let with_stale_signature = make_url(
+            "https",
+            DINGTALK_HOST,
+            "/robot/send?access_token=abc123&timestamp=1700000000000&sign=old%2Bsig%3D#frag",
+        );
+        assert_eq!(
+            normalize_url(&with_stale_signature).as_deref(),
             Some(valid.as_str())
         );
 
@@ -845,6 +862,51 @@ mod tests {
     }
 
     #[test]
+    fn save_trims_signing_secret_and_whitespace_only_preserves_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        let service = Dingtalk::open(dir.path()).unwrap();
+        let url = make_url("https", DINGTALK_HOST, "/robot/send?access_token=tok123");
+
+        let saved = service
+            .save(update(&service, &url, "  SECtrimmed123  "))
+            .unwrap();
+        assert!(saved.secret_configured);
+        assert_eq!(
+            service.state.lock().unwrap().config.secret,
+            "SECtrimmed123"
+        );
+
+        let kept = service.save(update(&service, "", "   ")).unwrap();
+        assert!(kept.secret_configured);
+        assert_eq!(
+            service.state.lock().unwrap().config.secret,
+            "SECtrimmed123"
+        );
+    }
+
+    #[test]
+    fn normalize_url_strips_existing_timestamp_and_sign_before_resigning() {
+        let signed_input = make_url(
+            "https",
+            DINGTALK_HOST,
+            "/robot/send?timestamp=111&access_token=tok123&sign=old%2Fsig%3D",
+        );
+        let normalized = normalize_url(&signed_input).unwrap();
+        let resigned = build_request_url(&normalized, "SECnew", 1700000000000).unwrap();
+        let parsed = url::Url::parse(&resigned).unwrap();
+        let keys: Vec<_> = parsed.query_pairs().map(|(k, _)| k.into_owned()).collect();
+        assert_eq!(
+            keys.iter().filter(|k| k.as_str() == "access_token").count(),
+            1
+        );
+        assert_eq!(
+            keys.iter().filter(|k| k.as_str() == "timestamp").count(),
+            1
+        );
+        assert_eq!(keys.iter().filter(|k| k.as_str() == "sign").count(), 1);
+    }
+
+    #[test]
     fn strict_response_validation_requires_json_errcode_zero() {
         assert_eq!(
             check_dingtalk_response(reqwest::StatusCode::OK, br#"{"errcode":0,"errmsg":"ok"}"#),
@@ -917,7 +979,7 @@ mod tests {
         let body: Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(body["msgtype"], "markdown");
         assert_eq!(body["markdown"]["title"], "Drop claimed");
-        assert!(!service.failed.load(Ordering::SeqCst));
+        assert!(!service.failed.load(std::sync::atomic::Ordering::SeqCst));
 
         // Non-zero errcode on HTTP 200 must fail
         server.reset().await;
@@ -935,6 +997,36 @@ mod tests {
             service.send_test("", &CancellationToken::new()).await,
             Err(DingtalkError::Delivery)
         );
-        assert!(service.failed.load(Ordering::SeqCst));
+        // send() must not set failed directly; report_dingtalk() owns alert state.
+        assert!(!service.failed.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn report_dingtalk_manages_failed_state_and_records_activity() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, _rx) = crate::app::Application::open(dir.path().to_path_buf()).unwrap();
+        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+
+        crate::notifications::report_dingtalk(&app, Err(DingtalkError::Delivery)).await;
+        assert!(app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            app.snapshot
+                .read()
+                .await
+                .activity
+                .iter()
+                .any(|e| e.code == "gui.backend.dingtalk_delivery_failed" && !e.recovered)
+        );
+
+        crate::notifications::report_dingtalk(&app, Ok(())).await;
+        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            app.snapshot
+                .read()
+                .await
+                .activity
+                .iter()
+                .any(|e| e.code == "gui.backend.dingtalk_delivery_failed" && e.recovered)
+        );
     }
 }
