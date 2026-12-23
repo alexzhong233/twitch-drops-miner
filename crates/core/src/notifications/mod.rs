@@ -671,7 +671,10 @@ impl Application {
 
     pub async fn test_dingtalk(&self) -> Result<(), super::app::AppError> {
         let proxy = self.connection_proxy().await;
-        let result = self.dingtalk.send_test(&proxy, &self.process_cancel()).await;
+        let result = self
+            .dingtalk
+            .send_test(&proxy, &self.process_cancel())
+            .await;
         if result.is_ok() {
             report_dingtalk(self, result).await;
         }

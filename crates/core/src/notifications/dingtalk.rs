@@ -871,17 +871,11 @@ mod tests {
             .save(update(&service, &url, "  SECtrimmed123  "))
             .unwrap();
         assert!(saved.secret_configured);
-        assert_eq!(
-            service.state.lock().unwrap().config.secret,
-            "SECtrimmed123"
-        );
+        assert_eq!(service.state.lock().unwrap().config.secret, "SECtrimmed123");
 
         let kept = service.save(update(&service, "", "   ")).unwrap();
         assert!(kept.secret_configured);
-        assert_eq!(
-            service.state.lock().unwrap().config.secret,
-            "SECtrimmed123"
-        );
+        assert_eq!(service.state.lock().unwrap().config.secret, "SECtrimmed123");
     }
 
     #[test]
@@ -899,10 +893,7 @@ mod tests {
             keys.iter().filter(|k| k.as_str() == "access_token").count(),
             1
         );
-        assert_eq!(
-            keys.iter().filter(|k| k.as_str() == "timestamp").count(),
-            1
-        );
+        assert_eq!(keys.iter().filter(|k| k.as_str() == "timestamp").count(), 1);
         assert_eq!(keys.iter().filter(|k| k.as_str() == "sign").count(), 1);
     }
 
@@ -946,7 +937,9 @@ mod tests {
         let mut service = Dingtalk::open(dir.path()).unwrap();
         service.allow_local_http();
         let base_url = format!("{}/robot/send?access_token=testtoken", server.uri());
-        service.save(update(&service, &base_url, "SECtest")).unwrap();
+        service
+            .save(update(&service, &base_url, "SECtest"))
+            .unwrap();
 
         Mock::given(method("POST"))
             .and(path("/robot/send"))
@@ -1005,10 +998,18 @@ mod tests {
     async fn report_dingtalk_manages_failed_state_and_records_activity() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _rx) = crate::app::Application::open(dir.path().to_path_buf()).unwrap();
-        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            !app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
 
         crate::notifications::report_dingtalk(&app, Err(DingtalkError::Delivery)).await;
-        assert!(app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
         assert!(
             app.snapshot
                 .read()
@@ -1019,7 +1020,11 @@ mod tests {
         );
 
         crate::notifications::report_dingtalk(&app, Ok(())).await;
-        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            !app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
         assert!(
             app.snapshot
                 .read()
