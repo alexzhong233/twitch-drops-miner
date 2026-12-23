@@ -575,6 +575,7 @@
             "dingtalk_enabled": "Enable DingTalk alerts",
             "dingtalk_accounts": "DingTalk accounts",
             "dingtalk_include_image": "Include reward image",
+            "dingtalk_bypass_proxy": "Bypass global proxy (direct connect)",
             "dingtalk_url": "Webhook URL",
             "dingtalk_url_saved": "URL saved",
             "dingtalk_secret": "Signing secret (optional)",

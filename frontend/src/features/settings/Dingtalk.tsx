@@ -22,6 +22,7 @@ import {
 interface DingtalkConfiguration {
   enabled: boolean;
   include_image: boolean;
+  bypass_proxy: boolean;
   notification_accounts: number[] | null;
   url_configured: boolean;
   url_hint: string;
@@ -52,6 +53,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
   );
   const [enabled, setEnabled] = useSharedState('dingtalk.enabled', false);
   const [includeImage, setIncludeImage] = useSharedState('dingtalk.image', false);
+  const [bypassProxy, setBypassProxy] = useSharedState('dingtalk.bypass_proxy', true);
   const [url, setUrl] = useSharedState('dingtalk.url', '');
   const [secret, setSecret] = useSharedState('dingtalk.secret', '');
   const [clearSecret, setClearSecret] = useSharedState('dingtalk.clear_secret', false);
@@ -63,6 +65,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
       (saved &&
         (enabled !== saved.enabled ||
           includeImage !== saved.include_image ||
+          bypassProxy !== saved.bypass_proxy ||
           JSON.stringify(selectedAccounts) !==
             JSON.stringify(saved.notification_accounts ?? null) ||
           url !== '' ||
@@ -82,6 +85,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
         setSaved(value);
         setEnabled(value.enabled);
         setIncludeImage(value.include_image);
+        setBypassProxy(value.bypass_proxy);
         setSelectedAccounts(value.notification_accounts ?? null);
       })
       .catch(() => {
@@ -93,6 +97,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
     !!saved &&
     (enabled !== saved.enabled ||
       includeImage !== saved.include_image ||
+      bypassProxy !== saved.bypass_proxy ||
       JSON.stringify(selectedAccounts) !== JSON.stringify(saved.notification_accounts ?? null) ||
       url !== '' ||
       secret !== '' ||
@@ -104,6 +109,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
         revision: saved.revision,
         enabled,
         include_image: includeImage,
+        bypass_proxy: bypassProxy,
         notification_accounts: selectedAccounts,
         url,
         secret,
@@ -117,6 +123,7 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
       setSaved(value);
       setEnabled(value.enabled);
       setIncludeImage(value.include_image);
+      setBypassProxy(value.bypass_proxy);
       setSelectedAccounts(value.notification_accounts ?? null);
       setUrl('');
       setSecret('');
@@ -227,6 +234,14 @@ export default function Dingtalk({ connected }: { connected: boolean }) {
                 onChange={(value) => {
                   action.clear();
                   setIncludeImage(value);
+                }}
+              />
+              <Check
+                label={t('dingtalk_bypass_proxy')}
+                checked={bypassProxy}
+                onChange={(value) => {
+                  action.clear();
+                  setBypassProxy(value);
                 }}
               />
             </div>
