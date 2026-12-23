@@ -25,8 +25,10 @@ use crate::{
 };
 
 mod control;
+pub mod dingtalk;
 pub mod webhook;
 
+pub use dingtalk::{Dingtalk, DingtalkError, DingtalkUpdate, DingtalkView};
 pub use webhook::{Webhook, WebhookError, WebhookKind, WebhookUpdate, WebhookView};
 
 #[derive(Clone, Default, Deserialize, Serialize)]
@@ -141,6 +143,7 @@ pub struct Claim {
     pub image_url: String,
     pub epoch: u64,
     pub webhook_epoch: u64,
+    pub dingtalk_epoch: u64,
 }
 
 impl Claim {
@@ -636,6 +639,44 @@ impl Application {
         }
         result.map_err(Into::into)
     }
+
+    pub async fn save_dingtalk(
+        self: &Arc<Self>,
+        update: DingtalkUpdate,
+    ) -> Result<DingtalkView, super::app::AppError> {
+        let permit = self
+            .dingtalk
+            .writes
+            .clone()
+            .acquire_owned()
+            .await
+            .map_err(|_| DingtalkError::Storage)?;
+        let app = self.clone();
+        self.global_writes()
+            .spawn(async move {
+                if app.process_cancel().is_cancelled() {
+                    return Err(super::app::AppError::ShuttingDown);
+                }
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    app.dingtalk.save(update)
+                })
+                .await
+                .map_err(|_| DingtalkError::Storage)?
+                .map_err(Into::into)
+            })
+            .await
+            .map_err(|_| DingtalkError::Storage)?
+    }
+
+    pub async fn test_dingtalk(&self) -> Result<(), super::app::AppError> {
+        let proxy = self.connection_proxy().await;
+        let result = self.dingtalk.send_test(&proxy, &self.process_cancel()).await;
+        if result.is_ok() {
+            report_dingtalk(self, result).await;
+        }
+        result.map_err(Into::into)
+    }
 }
 
 fn record_seen(seen: &mut VecDeque<(u64, String)>, account: u64, drop_id: &str) -> bool {
@@ -657,6 +698,7 @@ pub async fn run(app: Arc<Application>, events: broadcast::Receiver<Notification
 async fn run_claims(app: Arc<Application>, mut events: broadcast::Receiver<Notification>) {
     let mut telegram_seen = VecDeque::new();
     let mut webhook_seen = VecDeque::new();
+    let mut dingtalk_seen = VecDeque::new();
     let shutdown = app.process_cancel();
     loop {
         let event = tokio::select! { biased;
@@ -689,7 +731,10 @@ async fn run_claims(app: Arc<Application>, mut events: broadcast::Receiver<Notif
         let wh_wanted = claim.webhook_epoch == app.webhook.epoch()
             && app.webhook.claim_enabled(claim.account)
             && record_seen(&mut webhook_seen, claim.account, &claim.drop_id);
-        if !tg_wanted && !wh_wanted {
+        let dt_wanted = claim.dingtalk_epoch == app.dingtalk.epoch()
+            && app.dingtalk.claim_enabled(claim.account)
+            && record_seen(&mut dingtalk_seen, claim.account, &claim.drop_id);
+        if !tg_wanted && !wh_wanted && !dt_wanted {
             continue;
         }
         let proxy = app.connection_proxy().await;
@@ -738,12 +783,25 @@ async fn run_claims(app: Arc<Application>, mut events: broadcast::Receiver<Notif
                     .await,
             )
         };
-        let (tg_res, wh_res) = tokio::join!(tg_fut, wh_fut);
+        let dt_fut = async {
+            if !dt_wanted {
+                return None;
+            }
+            Some(
+                app.dingtalk
+                    .send_claim(&claim, account_name.as_deref(), &proxy, &shutdown)
+                    .await,
+            )
+        };
+        let (tg_res, wh_res, dt_res) = tokio::join!(tg_fut, wh_fut, dt_fut);
         if let Some(result) = tg_res {
             report(&app, result).await;
         }
         if let Some(result) = wh_res {
             report_webhook(&app, result).await;
+        }
+        if let Some(result) = dt_res {
+            report_dingtalk(&app, result).await;
         }
     }
 }
@@ -782,6 +840,26 @@ async fn report_webhook(app: &Application, result: Result<(), WebhookError>) {
         }
         Err(WebhookError::Cancelled | WebhookError::Disabled) => {}
         Err(_) if !app.webhook.failed.swap(true, Ordering::SeqCst) => {
+            app.record_activity(event).await;
+        }
+        Err(_) => {}
+    }
+}
+
+async fn report_dingtalk(app: &Application, result: Result<(), DingtalkError>) {
+    let event = ActivityEvent::new(
+        "gui.backend.dingtalk_delivery_failed",
+        Category::Connection,
+        Severity::Warning,
+        &[("operation", "dingtalk")],
+    );
+    match result {
+        Ok(()) => {
+            app.recover_activity(&event).await;
+            app.dingtalk.failed.store(false, Ordering::SeqCst);
+        }
+        Err(DingtalkError::Cancelled | DingtalkError::Disabled) => {}
+        Err(_) if !app.dingtalk.failed.swap(true, Ordering::SeqCst) => {
             app.record_activity(event).await;
         }
         Err(_) => {}

@@ -48,6 +48,13 @@ impl From<AppError> for Error {
                     400
                 }
             }
+            AppError::Dingtalk(error) => {
+                if error == twitch_drops_miner_core::notifications::DingtalkError::Conflict {
+                    409
+                } else {
+                    400
+                }
+            }
             AppError::ShuttingDown | AppError::LoginRequired | AppError::SettingsConflict => 409,
             AppError::InvalidRequest
             | AppError::InvalidSettings
@@ -104,6 +111,9 @@ pub enum Request {
     Webhook,
     SaveWebhook(twitch_drops_miner_core::notifications::WebhookUpdate),
     TestWebhook,
+    Dingtalk,
+    SaveDingtalk(twitch_drops_miner_core::notifications::DingtalkUpdate),
+    TestDingtalk,
     SelectChannel(ChannelSelection),
     Games(GameQuery),
     SearchChannels(ChannelQuery),
@@ -140,6 +150,9 @@ impl Request {
                 | Self::Webhook
                 | Self::SaveWebhook(_)
                 | Self::TestWebhook
+                | Self::Dingtalk
+                | Self::SaveDingtalk(_)
+                | Self::TestDingtalk
                 | Self::VerifyProxy { .. }
         )
     }
@@ -227,6 +240,9 @@ impl Request {
             Self::Webhook => return Ok(json!(app.webhook.view())),
             Self::SaveWebhook(update) => return Ok(json!(app.save_webhook(update).await?)),
             Self::TestWebhook => app.test_webhook().await?,
+            Self::Dingtalk => return Ok(json!(app.dingtalk.view())),
+            Self::SaveDingtalk(update) => return Ok(json!(app.save_dingtalk(update).await?)),
+            Self::TestDingtalk => app.test_dingtalk().await?,
             Self::Settings => return Ok(json!(app.snapshot.read().await.settings)),
             Self::SaveSettings(patch) => {
                 if patch.to_string().len() > 1024 * 1024 {

@@ -86,7 +86,14 @@
             "webhook_disabled": "Enable and save the webhook before sending a test.",
             "webhook_busy": "A webhook message is already being sent. Try again shortly.",
             "webhook_failed": "Could not send the webhook message. Check the URL and network connection before retrying.",
-            "webhook_cancelled": "Webhook delivery was cancelled."
+            "webhook_cancelled": "Webhook delivery was cancelled.",
+            "dingtalk_invalid": "Enter a valid HTTPS DingTalk custom robot webhook URL and optional signing secret.",
+            "dingtalk_conflict": "Settings changed on another device. Reopen Notifications to load the saved settings.",
+            "dingtalk_storage": "DingTalk settings could not be read or saved. Check dingtalk.json in the data folder; the original file was preserved.",
+            "dingtalk_disabled": "Enable and save DingTalk before sending a test.",
+            "dingtalk_busy": "A DingTalk message is already being sent. Try again shortly.",
+            "dingtalk_failed": "Could not send the DingTalk message. Check the webhook URL, signing secret, and network connection before retrying.",
+            "dingtalk_cancelled": "DingTalk delivery was cancelled."
         },
         "status": {
             "gathering": "Gathering channels...",
@@ -559,6 +566,22 @@
             "webhook_test_sent": "Test webhook sent.",
             "webhook_remove": "Remove webhook configuration",
             "webhook_retry": "Try again",
+            "dingtalk": "DingTalk",
+            "dingtalk_help": "Send drop claim alerts to a DingTalk custom robot webhook with optional HMAC-SHA256 signing.",
+            "dingtalk_enabled": "Enable DingTalk alerts",
+            "dingtalk_accounts": "DingTalk accounts",
+            "dingtalk_include_image": "Include reward image",
+            "dingtalk_url": "Webhook URL",
+            "dingtalk_url_saved": "URL saved",
+            "dingtalk_secret": "Signing secret (optional)",
+            "dingtalk_secret_saved": "Secret saved",
+            "dingtalk_secret_clearing": "Secret will be removed on save",
+            "dingtalk_clear_secret": "Remove saved signing secret",
+            "dingtalk_save": "Save DingTalk",
+            "dingtalk_test": "Test DingTalk",
+            "dingtalk_test_sent": "Test DingTalk message sent.",
+            "dingtalk_remove": "Remove DingTalk configuration",
+            "dingtalk_retry": "Try again",
             "appearance": "Appearance",
             "theme": "Theme",
             "theme_dark": "Dark",
@@ -598,7 +621,8 @@
             "telegram_delivery_failed": "Telegram message could not be sent. Mining continues.",
             "telegram_controls_failed": "Telegram commands are unavailable. Check the token and connection. Mining continues; polling will retry.",
             "telegram_controls_conflict": "Telegram commands conflict with another bot receiver or webhook. Use a dedicated bot for this miner. Mining continues.",
-            "webhook_delivery_failed": "Webhook message could not be sent. Mining continues."
+            "webhook_delivery_failed": "Webhook message could not be sent. Mining continues.",
+            "dingtalk_delivery_failed": "DingTalk message could not be sent. Mining continues."
         },
         "desktop": {
             "tab": "Desktop",

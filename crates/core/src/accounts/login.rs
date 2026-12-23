@@ -309,6 +309,7 @@ impl AccountManager {
                 account_id.clone(),
                 self.telegram.clone(),
                 self.webhook.clone(),
+                self.dingtalk.clone(),
                 Some(&connection),
             )
             .map_err(|_| Error::Storage)?;

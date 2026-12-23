@@ -86,7 +86,14 @@
             "webhook_disabled": "请先启用并保存 Webhook，再发送测试。",
             "webhook_busy": "正在发送 Webhook 消息。请稍后重试。",
             "webhook_failed": "无法发送 Webhook 消息。请在重试前检查链接和网络连接。",
-            "webhook_cancelled": "Webhook 发送已取消。"
+            "webhook_cancelled": "Webhook 发送已取消。",
+            "dingtalk_invalid": "请输入有效的 HTTPS 钉钉自定义机器人 Webhook 链接以及可选加签密钥。",
+            "dingtalk_conflict": "设置已在其他设备上更改。请重新打开“通知”以加载已保存的设置。",
+            "dingtalk_storage": "无法读取或保存钉钉设置。请检查数据文件夹中的 dingtalk.json；原文件已保留。",
+            "dingtalk_disabled": "请先启用并保存钉钉配置，再发送测试。",
+            "dingtalk_busy": "正在发送钉钉消息。请稍后重试。",
+            "dingtalk_failed": "无法发送钉钉消息。请在重试前检查链接、加签密钥和网络连接。",
+            "dingtalk_cancelled": "钉钉发送已取消。"
         },
         "status": {
             "gathering": "正在收集直播间……",
@@ -559,6 +566,22 @@
             "webhook_test_sent": "测试 Webhook 已发送。",
             "webhook_remove": "移除 Webhook 配置",
             "webhook_retry": "重试",
+            "dingtalk": "钉钉",
+            "dingtalk_help": "将掉宝领取提醒发送到钉钉自定义机器人 Webhook，支持可选 HMAC-SHA256 加签。",
+            "dingtalk_enabled": "启用钉钉提醒",
+            "dingtalk_accounts": "钉钉账号",
+            "dingtalk_include_image": "包含奖励图片",
+            "dingtalk_url": "Webhook 链接",
+            "dingtalk_url_saved": "链接已保存",
+            "dingtalk_secret": "加签密钥（可选）",
+            "dingtalk_secret_saved": "密钥已保存",
+            "dingtalk_secret_clearing": "保存后将移除密钥",
+            "dingtalk_clear_secret": "移除已保存的加签密钥",
+            "dingtalk_save": "保存钉钉配置",
+            "dingtalk_test": "测试钉钉",
+            "dingtalk_test_sent": "测试钉钉消息已发送。",
+            "dingtalk_remove": "移除钉钉配置",
+            "dingtalk_retry": "重试",
             "appearance": "外观",
             "theme": "主题",
             "theme_dark": "深色",
@@ -598,7 +621,8 @@
             "telegram_delivery_failed": "无法发送 Telegram 消息。挂机继续。",
             "telegram_controls_failed": "Telegram 命令不可用。请检查令牌和连接。挂机继续；轮询将重试。",
             "telegram_controls_conflict": "Telegram 命令与其他机器人接收器或 Webhook 冲突。请为此挂机程序使用专用机器人。挂机继续。",
-            "webhook_delivery_failed": "无法发送 Webhook 消息。挂机继续。"
+            "webhook_delivery_failed": "无法发送 Webhook 消息。挂机继续。",
+            "dingtalk_delivery_failed": "无法发送钉钉消息。挂机继续。"
         },
         "desktop": {
             "tab": "桌面",

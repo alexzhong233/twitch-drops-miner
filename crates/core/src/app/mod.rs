@@ -64,6 +64,7 @@ pub struct Application {
     pub notifications: broadcast::Sender<Notification>,
     pub telegram: Arc<crate::notifications::Telegram>,
     pub webhook: Arc<crate::notifications::Webhook>,
+    pub dingtalk: Arc<crate::notifications::Dingtalk>,
     pub(crate) directory_queries: RwLock<Option<mpsc::Sender<commands::DirectoryRequest>>>,
     commands: mpsc::Sender<CommandRequest>,
 }
@@ -73,11 +74,13 @@ impl Application {
         let data = Arc::new(DataDirectory::open(directory)?);
         let telegram = Arc::new(crate::notifications::Telegram::open(&data.path)?);
         let webhook = Arc::new(crate::notifications::Webhook::open(&data.path)?);
+        let dingtalk = Arc::new(crate::notifications::Dingtalk::open(&data.path)?);
         Self::open_account(
             data,
             crate::accounts::PRIMARY.into(),
             telegram,
             webhook,
+            dingtalk,
             None,
         )
     }
@@ -87,10 +90,19 @@ impl Application {
         account_id: String,
         telegram: Arc<crate::notifications::Telegram>,
         webhook: Arc<crate::notifications::Webhook>,
+        dingtalk: Arc<crate::notifications::Dingtalk>,
         connection: Option<&crate::accounts::Connection>,
     ) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
         let settings = data.settings()?;
-        Self::with_account_settings(data, account_id, telegram, webhook, connection, settings)
+        Self::with_account_settings(
+            data,
+            account_id,
+            telegram,
+            webhook,
+            dingtalk,
+            connection,
+            settings,
+        )
     }
 
     pub(crate) fn with_account_settings(
@@ -98,6 +110,7 @@ impl Application {
         account_id: String,
         telegram: Arc<crate::notifications::Telegram>,
         webhook: Arc<crate::notifications::Webhook>,
+        dingtalk: Arc<crate::notifications::Dingtalk>,
         connection: Option<&crate::accounts::Connection>,
         mut settings: Settings,
     ) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
@@ -140,6 +153,7 @@ impl Application {
                 notifications: broadcast::channel(32).0,
                 telegram,
                 webhook,
+                dingtalk,
                 directory_queries: RwLock::new(None),
                 commands,
             }),
@@ -158,6 +172,7 @@ impl Application {
         if self.accounts.get().is_none() {
             self.telegram.cancel_pending();
             self.webhook.cancel_pending();
+            self.dingtalk.cancel_pending();
         }
     }
 
@@ -351,6 +366,7 @@ impl Application {
                 image_url: drop.image_url(),
                 epoch: self.telegram.epoch(),
                 webhook_epoch: self.webhook.epoch(),
+                dingtalk_epoch: self.dingtalk.epoch(),
             }),
         });
     }
