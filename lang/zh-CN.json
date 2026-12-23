@@ -575,6 +575,7 @@
             "dingtalk_enabled": "启用钉钉提醒",
             "dingtalk_accounts": "钉钉账号",
             "dingtalk_include_image": "包含奖励图片",
+            "dingtalk_bypass_proxy": "跳过全局代理（直连钉钉）",
             "dingtalk_url": "Webhook 链接",
             "dingtalk_url_saved": "链接已保存",
             "dingtalk_secret": "加签密钥（可选）",

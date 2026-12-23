@@ -36,6 +36,7 @@ const MAX_RESPONSE_BYTES: usize = 65536;
 pub struct DingtalkView {
     pub enabled: bool,
     pub include_image: bool,
+    pub bypass_proxy: bool,
     pub notification_accounts: Option<Vec<u64>>,
     pub url_configured: bool,
     pub url_hint: String,
@@ -52,6 +53,8 @@ pub struct DingtalkUpdate {
     pub enabled: bool,
     #[serde(default)]
     pub include_image: bool,
+    #[serde(default = "default_true")]
+    pub bypass_proxy: bool,
     #[serde(default)]
     pub notification_accounts: Option<Vec<u64>>,
     #[serde(default)]
@@ -100,7 +103,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Config {
     enabled: bool,
@@ -109,8 +112,23 @@ struct Config {
     secret: String,
     #[serde(default = "default_true")]
     include_image: bool,
+    #[serde(default = "default_true")]
+    bypass_proxy: bool,
     #[serde(default)]
     notification_accounts: Option<Vec<u64>>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            url: String::new(),
+            secret: String::new(),
+            include_image: false,
+            bypass_proxy: true,
+            notification_accounts: None,
+        }
+    }
 }
 
 /// Validates and normalizes a DingTalk custom robot webhook URL.
@@ -429,6 +447,7 @@ impl Dingtalk {
         DingtalkView {
             enabled: state.config.enabled,
             include_image: state.config.include_image,
+            bypass_proxy: state.config.bypass_proxy,
             notification_accounts: state.config.notification_accounts.clone(),
             url_configured: !state.config.url.is_empty(),
             url_hint: mask_url(&state.config.url),
@@ -497,6 +516,7 @@ impl Dingtalk {
             Config {
                 enabled: update.enabled,
                 include_image: update.include_image,
+                bypass_proxy: update.bypass_proxy,
                 notification_accounts: update.notification_accounts.map(|mut accounts| {
                     accounts.sort_unstable();
                     accounts.dedup();
@@ -537,10 +557,11 @@ impl Dingtalk {
         Ok(self.view())
     }
 
-    fn client(&self, proxy: &str) -> Result<reqwest::Client, DingtalkError> {
+    fn client(&self, proxy: &str, bypass_proxy: bool) -> Result<reqwest::Client, DingtalkError> {
+        let effective_proxy = if bypass_proxy { "" } else { proxy };
         let mut cached = self.client.lock().unwrap();
         if let Some((saved, client)) = &*cached
-            && saved == proxy
+            && saved == effective_proxy
         {
             return Ok(client.clone());
         }
@@ -549,12 +570,14 @@ impl Dingtalk {
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(15));
-        if !proxy.is_empty() {
-            builder =
-                builder.proxy(reqwest::Proxy::all(proxy).map_err(|_| DingtalkError::Delivery)?);
+        if bypass_proxy {
+            builder = builder.no_proxy();
+        } else if !effective_proxy.is_empty() {
+            builder = builder
+                .proxy(reqwest::Proxy::all(effective_proxy).map_err(|_| DingtalkError::Delivery)?);
         }
         let client = builder.build().map_err(|_| DingtalkError::Delivery)?;
-        *cached = Some((proxy.to_owned(), client.clone()));
+        *cached = Some((effective_proxy.to_owned(), client.clone()));
         Ok(client)
     }
 
@@ -611,7 +634,7 @@ impl Dingtalk {
                     return Err(DingtalkError::Cancelled);
                 }
             }
-            let client = self.client(proxy)?;
+            let client = self.client(proxy, config.bypass_proxy)?;
             let body = match kind {
                 SendKind::Claim(claim, name) => claim_body(&config, claim, name),
                 SendKind::Test => test_body(),
@@ -683,6 +706,7 @@ mod tests {
             revision: service.view().revision,
             enabled: true,
             include_image: false,
+            bypass_proxy: true,
             notification_accounts: None,
             url: url.into(),
             secret: secret.into(),
@@ -887,6 +911,45 @@ mod tests {
         let kept = service.save(update(&service, "", "   ")).unwrap();
         assert!(kept.secret_configured);
         assert_eq!(service.state.lock().unwrap().config.secret, "SECtrimmed123");
+    }
+
+    #[test]
+    fn bypass_proxy_defaults_to_true_and_round_trips_explicit_false() {
+        // Legacy config without bypass_proxy defaults to true (direct connect).
+        let legacy_raw = serde_json::json!({
+            "enabled": true,
+            "url": make_url("https", DINGTALK_HOST, "/robot/send?access_token=tok123"),
+        })
+        .to_string();
+        let legacy: Config = serde_json::from_str(&legacy_raw).unwrap();
+        assert!(legacy.bypass_proxy);
+
+        // Default Config also sets bypass_proxy = true.
+        assert!(Config::default().bypass_proxy);
+
+        // Explicit false deserializes and round-trips through save/reload/view.
+        let dir = tempfile::tempdir().unwrap();
+        let service = Dingtalk::open(dir.path()).unwrap();
+        assert!(service.view().bypass_proxy);
+
+        let url = make_url("https", DINGTALK_HOST, "/robot/send?access_token=tok123");
+        let mut u = update(&service, &url, "");
+        u.bypass_proxy = false;
+        let view = service.save(u).unwrap();
+        assert!(!view.bypass_proxy);
+
+        let reloaded = Dingtalk::open(dir.path()).unwrap();
+        assert!(!reloaded.view().bypass_proxy);
+
+        // When bypass_proxy is true, client() ignores an invalid proxy URL completely.
+        assert!(reloaded.client("not-a-valid-proxy://:::", true).is_ok());
+        // When bypass_proxy is false, client() attempts to apply the configured proxy.
+        assert_eq!(
+            reloaded
+                .client("not-a-valid-proxy://:::", false)
+                .unwrap_err(),
+            DingtalkError::Delivery
+        );
     }
 
     #[test]
