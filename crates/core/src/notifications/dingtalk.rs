@@ -9,10 +9,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::AtomicBool,
-    },
+    sync::{Arc, Mutex, atomic::AtomicBool},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -355,7 +352,11 @@ fn test_body() -> Value {
 
 async fn read_bounded_body(mut response: reqwest::Response) -> Result<Vec<u8>, DingtalkError> {
     let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await.map_err(|_| DingtalkError::Delivery)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| DingtalkError::Delivery)?
+    {
         if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
             return Err(DingtalkError::Delivery);
         }
@@ -509,10 +510,13 @@ impl Dingtalk {
             return Err(DingtalkError::Invalid);
         }
         if self.allow_test_url {
-            let accounts_ok = config.notification_accounts.as_ref().is_none_or(|accounts| {
-                accounts.len() <= 1024 * 1024 / size_of::<u64>()
-                    && accounts.iter().all(|id| *id > 0)
-            });
+            let accounts_ok = config
+                .notification_accounts
+                .as_ref()
+                .is_none_or(|accounts| {
+                    accounts.len() <= 1024 * 1024 / size_of::<u64>()
+                        && accounts.iter().all(|id| *id > 0)
+                });
             if !accounts_ok
                 || !valid_secret(&config.secret)
                 || (config.enabled && config.url.is_empty())
@@ -762,7 +766,11 @@ mod tests {
             make_url("https", &user_host, "/robot/send?access_token=abc123"),
             make_url("https", &port_host, "/robot/send?access_token=abc123"),
             make_url("https", "", "/robot/send?access_token=abc123"),
-            make_url("https", DINGTALK_HOST, "/robot/send?access_token=abc\r\n123"),
+            make_url(
+                "https",
+                DINGTALK_HOST,
+                "/robot/send?access_token=abc\r\n123",
+            ),
             make_url("https", DINGTALK_HOST, "/robot/send?access_token=abc\n123"),
             make_url("https", DINGTALK_HOST, "/robot/send?access_token=abc\0123"),
         ];
@@ -835,7 +843,10 @@ mod tests {
             .unwrap();
         assert!(view.url_configured);
         assert!(view.secret_configured);
-        assert_eq!(view.url_hint, make_url("https", DINGTALK_HOST, "/robot/send"));
+        assert_eq!(
+            view.url_hint,
+            make_url("https", DINGTALK_HOST, "/robot/send")
+        );
         let serialized = serde_json::to_string(&view).unwrap();
         assert!(!serialized.contains("SECRET_TOKEN_XYZ"));
         assert!(!serialized.contains("SEC_SUPER_SECRET"));
@@ -871,17 +882,11 @@ mod tests {
             .save(update(&service, &url, "  SECtrimmed123  "))
             .unwrap();
         assert!(saved.secret_configured);
-        assert_eq!(
-            service.state.lock().unwrap().config.secret,
-            "SECtrimmed123"
-        );
+        assert_eq!(service.state.lock().unwrap().config.secret, "SECtrimmed123");
 
         let kept = service.save(update(&service, "", "   ")).unwrap();
         assert!(kept.secret_configured);
-        assert_eq!(
-            service.state.lock().unwrap().config.secret,
-            "SECtrimmed123"
-        );
+        assert_eq!(service.state.lock().unwrap().config.secret, "SECtrimmed123");
     }
 
     #[test]
@@ -899,10 +904,7 @@ mod tests {
             keys.iter().filter(|k| k.as_str() == "access_token").count(),
             1
         );
-        assert_eq!(
-            keys.iter().filter(|k| k.as_str() == "timestamp").count(),
-            1
-        );
+        assert_eq!(keys.iter().filter(|k| k.as_str() == "timestamp").count(), 1);
         assert_eq!(keys.iter().filter(|k| k.as_str() == "sign").count(), 1);
     }
 
@@ -946,7 +948,9 @@ mod tests {
         let mut service = Dingtalk::open(dir.path()).unwrap();
         service.allow_local_http();
         let base_url = format!("{}/robot/send?access_token=testtoken", server.uri());
-        service.save(update(&service, &base_url, "SECtest")).unwrap();
+        service
+            .save(update(&service, &base_url, "SECtest"))
+            .unwrap();
 
         Mock::given(method("POST"))
             .and(path("/robot/send"))
@@ -1005,10 +1009,18 @@ mod tests {
     async fn report_dingtalk_manages_failed_state_and_records_activity() {
         let dir = tempfile::tempdir().unwrap();
         let (app, _rx) = crate::app::Application::open(dir.path().to_path_buf()).unwrap();
-        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            !app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
 
         crate::notifications::report_dingtalk(&app, Err(DingtalkError::Delivery)).await;
-        assert!(app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
         assert!(
             app.snapshot
                 .read()
@@ -1019,7 +1031,11 @@ mod tests {
         );
 
         crate::notifications::report_dingtalk(&app, Ok(())).await;
-        assert!(!app.dingtalk.failed.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(
+            !app.dingtalk
+                .failed
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
         assert!(
             app.snapshot
                 .read()

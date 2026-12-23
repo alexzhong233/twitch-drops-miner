@@ -95,13 +95,7 @@ impl Application {
     ) -> Result<(Arc<Self>, mpsc::Receiver<CommandRequest>)> {
         let settings = data.settings()?;
         Self::with_account_settings(
-            data,
-            account_id,
-            telegram,
-            webhook,
-            dingtalk,
-            connection,
-            settings,
+            data, account_id, telegram, webhook, dingtalk, connection, settings,
         )
     }
 
