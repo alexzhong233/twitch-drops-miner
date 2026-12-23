@@ -483,7 +483,12 @@ impl Campaign {
         if let Some(folded) = settings.folded_blacklist() {
             DropPolicy::for_targets_with_folded(&self.drops, folded, timing, is_target)
         } else {
-            DropPolicy::for_targets(&self.drops, &settings.drop_name_blacklist, timing, is_target)
+            DropPolicy::for_targets(
+                &self.drops,
+                &settings.drop_name_blacklist,
+                timing,
+                is_target,
+            )
         }
     }
 
