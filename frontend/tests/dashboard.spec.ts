@@ -84,6 +84,15 @@ for (const width of [1280, 320]) {
     const before = await (await request.get('/api/settings')).json();
     await page.goto('/settings#mining');
     const priority = page.getByRole('combobox', { name: 'Mining priority', exact: true });
+    const skip = page.getByRole('checkbox', {
+      name: 'Skip drops with insufficient time',
+      exact: true,
+    });
+    await expect(skip).not.toBeChecked();
+    await skip.check();
+    await expect
+      .poll(async () => (await (await request.get('/api/settings')).json()).skip_insufficient_time)
+      .toBe(true);
     const control = priority.locator('..');
     await expect(priority).toHaveValue('manual');
     await expect(priority.locator('option')).toHaveText([
@@ -111,6 +120,7 @@ for (const width of [1280, 320]) {
     await page.reload();
     await expect(priority).toHaveValue('short_events');
     await priority.selectOption('ending_soonest');
+    await expect(skip).toBeChecked();
     await expect
       .poll(async () => (await (await request.get('/api/settings')).json()).mining_priority_mode)
       .toBe('ending_soonest');
@@ -144,6 +154,25 @@ for (const width of [1280, 320]) {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 }
+
+test('Campaigns explains insufficient time without hiding the reward', async ({
+  page,
+  request,
+}) => {
+  const campaign = structuredClone(snapshot.campaigns[0]!);
+  const drop = campaign.drops[0]!;
+  drop.eligibility = 'insufficient_time';
+  drop.is_skipped = true;
+  drop.is_mineable = false;
+  await request.post('/__test/event', {
+    headers,
+    data: { event: 'inventory_batch_update', data: { campaigns: [campaign] } },
+  });
+  await page.goto(`/campaigns?campaign=${campaign.id}`);
+  const detail = page.getByRole('complementary', { name: 'Campaign details' });
+  await expect(detail.getByRole('heading', { name: drop.name, exact: true })).toBeVisible();
+  await expect(detail.getByText('Skipped · Not enough time left')).toBeVisible();
+});
 
 test('mining priority retains rapid edits through conflicts, retry and reconnect', async ({
   page,

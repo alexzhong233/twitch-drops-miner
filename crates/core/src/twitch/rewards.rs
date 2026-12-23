@@ -425,6 +425,7 @@ pub fn parse_open_reward_campaigns(
             confirmed_minutes: evaluation.minutes,
             estimated_minutes: 0,
             confirmed_at: has_progress.then_some(now),
+            inventory_at: has_progress.then_some(now),
             reported_minutes: None,
             progress_disputed: false,
             claimed: evaluation.claimed,

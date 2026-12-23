@@ -110,6 +110,7 @@ export interface Settings {
   skip_banned_channels?: boolean;
   enable_open_reward_campaigns?: boolean;
   auto_claim_drops: boolean;
+  skip_insufficient_time: boolean;
   show_progress_percentage: boolean;
   show_progress_time: boolean;
   show_progress_countdown: boolean;
@@ -328,7 +329,8 @@ export type Eligibility =
   | 'prerequisite'
   | 'filtered'
   | 'unselected'
-  | 'awaiting_confirmation';
+  | 'awaiting_confirmation'
+  | 'insufficient_time';
 export interface PriorityContext {
   reason:
     | 'saved_order'

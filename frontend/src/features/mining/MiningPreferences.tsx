@@ -341,6 +341,18 @@ export default function MiningPreferences() {
                     }}
                   />
                 </Field>
+                <div className="flex items-center gap-1">
+                  <Check
+                    label={t('skip_insufficient_time')}
+                    checked={draft.skip_insufficient_time}
+                    disabled={!connected}
+                    onChange={(value) => change('skip_insufficient_time', value)}
+                  />
+                  <HelpButton
+                    label={t('skip_insufficient_time')}
+                    text={t('skip_insufficient_time_help')}
+                  />
+                </div>
                 <fieldset disabled={!connected} className="space-y-2">
                   <legend className="flex items-center gap-1 text-[13px] font-medium">
                     {t('progress_display')}

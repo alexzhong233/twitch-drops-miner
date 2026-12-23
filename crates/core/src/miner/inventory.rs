@@ -1,6 +1,34 @@
 use super::*;
 
 impl Mining {
+    pub(super) fn active_drop(
+        &self,
+        settings: &Settings,
+        now: chrono::DateTime<Utc>,
+    ) -> Option<(&Campaign, &Drop)> {
+        self.channels
+            .iter()
+            .find(|c| Some(c.identity.id) == self.watching)
+            .and_then(|channel| {
+                let reported = self
+                    .last_progress
+                    .as_ref()
+                    .and_then(|(id, _)| self.reported_drop(id, channel.identity.id, settings));
+                if self.manual.is_some() {
+                    return reported;
+                }
+                reported.or_else(|| {
+                    self.campaigns
+                        .iter()
+                        .filter(|c| c.can_watch(channel, settings, now))
+                        .filter_map(|c| c.first_drop(settings, now).map(|d| (c, d)))
+                        .min_by_key(|(c, d)| {
+                            (c.mining_priority(settings, now), d.remaining_minutes())
+                        })
+                })
+            })
+    }
+
     pub(super) fn preserve_channel_events(
         &mut self,
         channels: &mut [Channel],
@@ -44,6 +72,7 @@ impl Mining {
             {
                 // A new broadcast on the same channel also starts a new watch context.
                 self.watch_started = Instant::now();
+                self.watch_progress = None;
                 self.last_progress = None;
                 self.poll_at = None;
             }
@@ -152,27 +181,7 @@ impl Mining {
         let active = if paused_progress.is_some() {
             retained
         } else {
-            self.channels
-                .iter()
-                .find(|c| Some(c.identity.id) == self.watching)
-                .and_then(|channel| {
-                    let reported = self
-                        .last_progress
-                        .as_ref()
-                        .and_then(|(id, _)| self.reported_drop(id, channel.identity.id, settings));
-                    if self.manual.is_some() {
-                        return reported;
-                    }
-                    reported.or_else(|| {
-                        self.campaigns
-                            .iter()
-                            .filter(|c| c.can_watch(channel, settings, now))
-                            .filter_map(|c| c.first_drop(settings, now).map(|d| (c, d)))
-                            .min_by_key(|(c, d)| {
-                                (c.mining_priority(settings, now), d.remaining_minutes())
-                            })
-                    })
-                })
+            self.active_drop(settings, now)
         };
         let progress = active
             .map(|(campaign, drop)| {

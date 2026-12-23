@@ -1943,6 +1943,54 @@ async fn unknown_progress_requests_inventory_without_fabricating_rewards_or_repe
 }
 
 #[tokio::test]
+async fn insufficient_time_rechecks_active_watch_before_switching_and_preserves_manual() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let mut settings = select(&mut miner).await;
+    settings.skip_insufficient_time = true;
+    *miner.app.settings.write().await = settings.clone();
+    let now = Utc::now();
+    miner.campaigns[0].ends_at = now + chrono::Duration::minutes(47);
+    let drop = &mut miner.campaigns[0].drops[0];
+    drop.inventory_at = Some(now - chrono::Duration::minutes(2));
+    drop.confirmed_at = drop.inventory_at;
+    miner.next_watch = Instant::now() + WATCH_INTERVAL;
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(10));
+    miner.schedule(&settings).await;
+    assert!(miner.busy.contains(&JobKind::Inventory));
+    assert_eq!(miner.watching, Some(10));
+    miner.jobs.shutdown().await;
+    let inventory = Inventory {
+        campaigns: miner.campaigns.clone(),
+        awards: HashMap::new(),
+        rejected_account_ids: HashSet::new(),
+        status: InventoryStatus {
+            available: true,
+            ..Default::default()
+        },
+    };
+    miner
+        .complete(
+            Job::Inventory {
+                result: Ok(inventory),
+                requested_at: now,
+                refresh_sequence: 0,
+            },
+            &pool,
+        )
+        .await
+        .unwrap();
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, None);
+    assert!(!miner.campaigns[0].drops[0].claimed);
+    miner.manual = Some(ManualSelection::new(10, None));
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watch_channel(&settings).unwrap().identity.id, 10);
+    pool.close().await;
+}
+
+#[tokio::test]
 async fn only_selected_games_send_beacons_and_inventory_io_does_not_block_watch_cadence() {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
@@ -4742,6 +4790,89 @@ fn failed_watch(miner: &Mining, channel: usize) -> Job {
         requested_at: Instant::now(),
         at: Instant::now(),
     }
+}
+
+async fn unchanged_watch(miner: &mut Mining, pool: &PubSub) {
+    miner
+        .complete(
+            Job::Watch {
+                channel: Box::new(miner.channels[0].clone()),
+                result: Ok(true),
+                requested_at: Instant::now(),
+                at: Instant::now(),
+            },
+            pool,
+        )
+        .await
+        .unwrap();
+    miner
+        .complete(
+            Job::Poll {
+                channel: 10,
+                requested_at: Instant::now(),
+                result: Ok(Some((
+                    "drop-one".into(),
+                    miner.campaigns[0].drops[0].confirmed_minutes,
+                ))),
+            },
+            pool,
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn unchanged_watch_minutes_recover_without_inventing_progress() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let settings = select(&mut miner).await;
+    add_channel(&mut miner, 11, 1);
+    for _ in 0..5 {
+        unchanged_watch(&mut miner, &pool).await;
+        assert!(miner.avoided.is_empty());
+    }
+    unchanged_watch(&mut miner, &pool).await;
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(11));
+    assert!(miner.refresh);
+    assert_eq!(miner.campaigns[0].drops[0].current_minutes(), 12);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn unchanged_watch_resets_on_progress_and_retries_the_only_stream() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    let settings = select(&mut miner).await;
+    miner.channels[0].beacon_url = Some(format!("{}/track", server.uri()).parse().unwrap());
+    for _ in 0..5 {
+        unchanged_watch(&mut miner, &pool).await;
+    }
+    miner.confirm("drop-one", 13, &settings);
+    for _ in 0..5 {
+        unchanged_watch(&mut miner, &pool).await;
+    }
+    assert!(miner.avoided.is_empty());
+    assert!(miner.channels[0].beacon_url.is_some());
+    unchanged_watch(&mut miner, &pool).await;
+    miner.reselect(&settings).await;
+    assert_eq!(miner.watching, Some(10));
+    assert!(miner.channels[0].beacon_url.is_none());
+    assert_eq!(miner.campaigns[0].drops[0].confirmed_minutes, 13);
+    pool.close().await;
+}
+
+#[tokio::test]
+async fn unchanged_watch_never_avoids_manual_streams() {
+    let server = MockServer::start().await;
+    let (_dir, mut miner, _intent, mut pool) = miner(&server).await;
+    select(&mut miner).await;
+    miner.manual = Some(ManualSelection::new(10, None));
+    for _ in 0..8 {
+        unchanged_watch(&mut miner, &pool).await;
+    }
+    assert!(miner.avoided.is_empty());
+    pool.close().await;
 }
 
 async fn fail_three_watches(miner: &mut Mining, pool: &PubSub, channel: usize) {

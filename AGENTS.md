@@ -188,7 +188,7 @@ embed it and run without a build tool/runtime companion. Production builds never
   authenticated clients, cookies, account inventory or claim evidence.
 - Bulk pause/resume and preference copying capture target IDs and settings revisions. Apply
   each independently and report partial failures. Copy games/order, priority, automatic reward
-  rules, ignores and reward types; copying auto-claim is explicit. Do not copy pause, manual
+  rules, insufficient-time skipping, ignores and reward types; copying auto-claim is explicit. Do not copy pause, manual
   selection, credentials, history, display filters, Connection or Telegram settings.
 - One Telegram bot handles all accounts. `/accounts` offers an owner-only paginated selector,
   independent of the viewed UI account; existing commands target that saved selection. Inline
@@ -247,6 +247,16 @@ embed it and run without a build tool/runtime companion. Production builds never
   preempt manual channels or promote optional other-game rewards above selected games.
   Share ranking across discovery before channel truncation, selection, fallback display and
   Up next; retain its grouping and upcoming visibility without preempting before opening.
+- Per-account `skip_insufficient_time` defaults off. In automatic mining only, compare each
+  target's remaining confirmed watch cost and longest prerequisite path with the intersected
+  campaign/drop windows. Allow parallel branches to overlap and exact fits. Ignore estimates.
+  Unknown, disputed or stale counters contribute no watch cost to the optimistic bound.
+  Require evidence that the window was already too short at an account inventory request
+  within five minutes. Recheck newly tight windows through the shared progress refresh before
+  abandoning a reward and refresh skipped targets before evidence expires. Recompute on
+  updated progress or deadlines. Filter targets before prerequisite closure so achievable
+  earlier rewards and shared prerequisites remain. Use the same policy for Up next and
+  selection. Keep the reason in Campaign details. Never change claims or manual watches.
 - Preserve campaign/drop timing, prerequisites, claim state, benefit filters and ignore rules.
   Literal ignore substrings cascade through dependents while retaining shared prerequisites.
   Zero-minute subscription rewards are omitted from Campaigns/Up next; expired drops leave
@@ -345,6 +355,10 @@ embed it and run without a build tool/runtime companion. Production builds never
   watched. Avoidance survives renewal only for the same account. Manual choices are never
   avoided and their failures never start avoidance; cache
   clear or logout forget it.
+  After five acknowledged automatic watch intervals with the same eligible reward and
+  unchanged confirmed minutes, refresh inventory and discovery, invalidate the beacon
+  address and use the same stream cooldown. Reset on pause, stream or reward change and
+  confirmed movement. Never count manual watches, estimates or duplicate reports as advances.
   Late request results cannot overwrite newer
   account/stream events or restore invalidated beacon addresses.
   Successful inventory refreshes clear stale estimate ceilings on refreshed and retained
@@ -527,7 +541,9 @@ embed it and run without a build tool/runtime companion. Production builds never
   buttons or installation guidance inside the app. Dashboard password protection remains
   optional and off by default, including over HTTPS. Desktop continues to use native IPC.
   On browser foreground/BFCache restoration, refresh both account overview and selected-account
-  sockets, retaining navigation and drafts and fencing stale replies. Respect all four safe-area
+  sockets, retaining navigation and drafts and fencing stale replies. Request in-place resync
+  for connected tabs without showing connection loss. Reconnect on BFCache restore or a lost
+  connection and keep commands disabled until hydrated. Respect all four safe-area
   insets, including dialogs, popovers and the bottom navigation. The compact header stays
   at the top viewport edge and paints its top safe-area inset with the same opaque background;
   theme-color hints match it. Retain explicit sticky positioning for WebKit's edge-color
@@ -593,6 +609,8 @@ embed it and run without a build tool/runtime companion. Production builds never
   with the selector for assistive technology, and help available during reconnects. Use concise
   labels: Also mine from other games, Allowed reward types and Ignore rewards by name. Keep
   the two reward groups distinct and preserve all existing settings/mining behavior.
+  Put Skip drops with insufficient time beside the other mining rules with a help popover
+  and the existing autosave and reconnect behavior.
   Mining preferences also contains the global Automatically claim drops checkbox, using shared
   autosave and reconnect handling. Its info popover explains manual claiming on Twitch, claim
   expiry, prerequisites, outstanding claims on re-enable and already-started requests.
@@ -615,7 +633,8 @@ embed it and run without a build tool/runtime companion. Production builds never
   state, never an unsaved pause draft. Freeze on pause/disconnect; preserve
   the clock across navigation and reset for new accounts, server instances, rewards or progress
   corrections. Interpolate at most 59 seconds beyond a core estimate, including background tabs;
-  subsequent minutes require core updates. Other rewards show static confirmed remaining time.
+  subsequent minutes require core updates. Show Waiting for progress after 90 running seconds
+  without a new estimate. Other rewards show static confirmed remaining time.
   Keep countdown help in the existing info popover and all display preferences out of copying.
   Render strings as React text, validate external links/artwork, expand Twitch image placeholders.
   No injected HTML or CDN scripts. Art provides safe missing/broken-image fallbacks.

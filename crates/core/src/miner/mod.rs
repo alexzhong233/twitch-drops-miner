@@ -208,6 +208,7 @@ struct Mining {
     playback_failures: u32,
     retry_failures: u32,
     ban_cache: HashMap<u64, (BanStatus, Instant)>,
+    watch_progress: Option<watching::WatchProgress>,
     epoch: u64,
     refresh: bool,
     channels_dirty: bool,
@@ -227,6 +228,7 @@ struct Mining {
     claim_wait: Option<(String, Instant, u8)>,
     last_inventory: Instant,
     next_progress_refresh: Instant,
+    next_time_check: Instant,
     next_transition: Option<chrono::DateTime<Utc>>,
     pending_claims: Vec<PendingClaim>,
     rejected_account_ids: HashSet<String>,
@@ -323,6 +325,7 @@ impl Mining {
             playback_failures: 0,
             retry_failures: 0,
             ban_cache: HashMap::new(),
+            watch_progress: None,
             epoch: 0,
             refresh: true,
             channels_dirty: false,
@@ -342,6 +345,7 @@ impl Mining {
             claim_wait: None,
             last_inventory: now,
             next_progress_refresh: now,
+            next_time_check: now,
             next_transition: None,
             pending_claims: vec![],
             rejected_account_ids: HashSet::new(),
@@ -450,6 +454,7 @@ impl Mining {
             self.channels_loaded = false;
             self.watching = None;
             self.watch_started = Instant::now();
+            self.watch_progress = None;
             self.last_progress = None;
             self.watch_failures = 0;
             self.playback_failures = 0;
@@ -531,6 +536,21 @@ impl Mining {
     async fn schedule(&mut self, settings: &Settings) {
         let now = Instant::now();
         let wall = Utc::now();
+        if settings.skip_insufficient_time
+            && !settings.mining_paused
+            && self.manual.is_none()
+            && now >= self.next_time_check
+            && now >= self.next_progress_refresh
+        {
+            self.next_time_check = now + Duration::from_secs(30);
+            if self
+                .campaigns
+                .iter()
+                .any(|c| c.active(wall) && c.mining_policy(settings, wall).needs_time_refresh)
+            {
+                self.request_progress_refresh();
+            }
+        }
         // Recheck disputed progress and missing claims even without a watchable channel.
         if now >= self.next_progress_refresh
             && self
@@ -978,6 +998,7 @@ impl Mining {
                 for campaign in &mut inventory.campaigns {
                     for drop in &mut campaign.drops {
                         // Only fresh account records can contradict an acknowledged claim.
+                        drop.inventory_at = drop.confirmed_at.map(|_| requested_at);
                         if drop.confirmed_at.is_some() {
                             if !drop.claimed {
                                 self.unclaimed_inventory
@@ -1201,6 +1222,7 @@ impl Mining {
                     self.watch_failures = 0;
                     self.next_watch = at + WATCH_INTERVAL;
                     self.poll_at = Some(at + PROGRESS_DELAY);
+                    self.check_watch_progress(channel.identity.id, &settings);
                     None
                 } else {
                     self.refresh_channels.insert(channel.identity.id, now);

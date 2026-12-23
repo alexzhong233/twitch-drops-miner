@@ -5,6 +5,7 @@ import {
   formatCountdown,
   formatProgressTime,
   updateCountdown,
+  waitingForProgress,
 } from '../src/shared/lib/progress';
 
 const t = translator({});
@@ -51,6 +52,19 @@ it('does not reset on unrelated updates and bounds hidden-tab elapsed time', () 
   expect(updateCountdown(clock, 'a', 720, true, 30000)).toBe(clock);
   expect(countdownSeconds(clock, 9999999)).toBe(661);
   expect(countdownSeconds(clock, -1000)).toBe(720);
+  expect(waitingForProgress(clock, 60000)).toBe(false);
+  expect(waitingForProgress(clock, 90000)).toBe(true);
+  expect(waitingForProgress(updateCountdown(clock, 'a', 660, true, 90000)!, 90000)).toBe(false);
+  expect(waitingForProgress(updateCountdown(clock, 'a', 720, false, 90000)!, 999999)).toBe(false);
+});
+
+it('retains running time past the display limit across a pause', () => {
+  let clock = updateCountdown(null, 'a', 600, true, 0)!;
+  clock = updateCountdown(clock, 'a', 600, false, 85000)!;
+  clock = updateCountdown(clock, 'a', 600, true, 200000)!;
+  expect(countdownSeconds(clock, 205000)).toBe(541);
+  expect(waitingForProgress(clock, 204999)).toBe(false);
+  expect(waitingForProgress(clock, 205000)).toBe(true);
 });
 
 it('accepts corrections and resets for new accounts, rewards and server instances', () => {

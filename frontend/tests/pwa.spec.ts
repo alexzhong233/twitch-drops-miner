@@ -243,6 +243,14 @@ test('foreground restoration refreshes both sockets without losing the account, 
   ).toBeEnabled();
   hold = true;
   snapshots.length = 0;
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect.poll(() => snapshots.includes('overview') && snapshots.includes(second)).toBe(true);
+  await expect(page.getByText(/Connection lost/)).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Enable password protection', exact: true }),
+  ).toBeEnabled();
+  pending.splice(0).forEach((send) => send());
+  snapshots.length = 0;
   await page.evaluate(() =>
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })),
   );

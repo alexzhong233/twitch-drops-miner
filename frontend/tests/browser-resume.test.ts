@@ -32,6 +32,7 @@ it('coalesces foreground/BFCache events and cancels pending work on disposal', (
   window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }));
   flush();
   expect(resume).toHaveBeenCalledTimes(1);
+  expect(resume).toHaveBeenCalledWith(true);
   document.dispatchEvent(new Event('visibilitychange'));
   document.visibilityState = 'hidden';
   flush();
