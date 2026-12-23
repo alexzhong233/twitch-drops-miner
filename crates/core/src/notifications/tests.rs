@@ -65,6 +65,7 @@ async fn account_selection_is_durable_and_filters_claims_without_disabling_test_
                     image_url: String::new(),
                     epoch: app.telegram.epoch(),
                     webhook_epoch: 0,
+                    dingtalk_epoch: 0,
                 }),
             })
             .ok()
@@ -473,6 +474,7 @@ async fn test_delivery_does_not_discard_claims_and_clears_old_errors() {
             image_url: "https://static-cdn.jtvnw.net/reward.png".into(),
             epoch: app.telegram.epoch(),
             webhook_epoch: 0,
+            dingtalk_epoch: 0,
         }),
     };
     assert!(app.notifications.send(event).is_ok());
@@ -645,6 +647,7 @@ async fn worker_deduplicates_claims_and_never_exposes_internal_metadata() {
             image_url: "https://static-cdn.jtvnw.net/reward.png".into(),
             epoch: app.telegram.epoch(),
             webhook_epoch: 0,
+            dingtalk_epoch: 0,
         }),
     };
     assert_eq!(
@@ -789,6 +792,7 @@ fn claim_message_escapes_names_and_bounds_them_before_formatting() {
         image_url: String::new(),
         epoch: 0,
         webhook_epoch: 0,
+        dingtalk_epoch: 0,
     };
     assert_eq!(
         claim.message(),

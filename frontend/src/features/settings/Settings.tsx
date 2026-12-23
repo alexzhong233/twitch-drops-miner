@@ -2,6 +2,7 @@ import { pageScrollElement } from '../../shared/ui/pageScroll';
 import { Link } from '../../app/accountNavigation';
 import Telegram from './Telegram';
 import Webhook from './Webhook';
+import Dingtalk from './Dingtalk';
 import Appearance from './Appearance';
 import { DesktopUpdates } from './DesktopUpdates';
 import UpdateCheck from './UpdateCheck';
@@ -357,6 +358,7 @@ function SettingsContent({ auth }: { auth: AuthStatus }) {
         <div className="grid min-w-0 gap-8">
           <Telegram connected={accounts.connected} />
           <Webhook connected={accounts.connected} />
+          <Dingtalk connected={accounts.connected} />
         </div>
       )}
       <Section hidden={section !== 'appearance'} id="appearance">

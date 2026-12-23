@@ -620,6 +620,7 @@ mod tests {
             image_url: String::new(),
             epoch: 0,
             webhook_epoch: service.epoch(),
+            dingtalk_epoch: 0,
         }
     }
 

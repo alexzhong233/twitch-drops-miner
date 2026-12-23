@@ -78,6 +78,8 @@ pub enum AppError {
     Telegram(#[from] crate::notifications::Error),
     #[error(transparent)]
     Webhook(#[from] crate::notifications::WebhookError),
+    #[error(transparent)]
+    Dingtalk(#[from] crate::notifications::DingtalkError),
     #[error("invalid_request")]
     InvalidRequest,
     #[error("invalid_manual_duration")]

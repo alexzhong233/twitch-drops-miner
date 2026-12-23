@@ -242,6 +242,14 @@ impl From<AppError> for ApiError {
                 },
                 error.code(),
             ),
+            AppError::Dingtalk(error) => Self(
+                if error == twitch_drops_miner_core::notifications::DingtalkError::Conflict {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::BAD_REQUEST
+                },
+                error.code(),
+            ),
             AppError::InvalidRequest => Self::invalid(),
             AppError::InvalidManualDuration => {
                 Self(StatusCode::BAD_REQUEST, "invalid_manual_duration")
@@ -317,6 +325,8 @@ pub fn router(app: Arc<App>) -> Router {
         .route("/api/telegram/test", post(test_telegram))
         .route("/api/webhook", get(webhook).post(save_webhook))
         .route("/api/webhook/test", post(test_webhook))
+        .route("/api/dingtalk", get(dingtalk).post(save_dingtalk))
+        .route("/api/dingtalk/test", post(test_dingtalk))
         .route("/api/settings/verify-proxy", post(verify_proxy))
         .route("/api/version", get(version))
         .route("/api/close", post(close));
@@ -743,5 +753,22 @@ async fn save_webhook(
 }
 async fn test_webhook(State(app): State<Arc<App>>) -> Result<Json<Value>, ApiError> {
     app.test_webhook().await?;
+    Ok(Json(json!({"success":true})))
+}
+
+async fn dingtalk(
+    State(app): State<Arc<App>>,
+) -> Json<twitch_drops_miner_core::notifications::DingtalkView> {
+    Json(app.dingtalk.view())
+}
+async fn save_dingtalk(
+    State(app): State<Arc<App>>,
+    request: Request,
+) -> Result<Json<twitch_drops_miner_core::notifications::DingtalkView>, ApiError> {
+    let update = document(request).await?;
+    Ok(Json(app.application.save_dingtalk(update).await?))
+}
+async fn test_dingtalk(State(app): State<Arc<App>>) -> Result<Json<Value>, ApiError> {
+    app.test_dingtalk().await?;
     Ok(Json(json!({"success":true})))
 }

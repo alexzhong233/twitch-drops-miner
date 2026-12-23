@@ -15,7 +15,7 @@ use crate::{
     appearance::AppearanceStore,
     config::Settings,
     dto::MiningState,
-    notifications::{Telegram, Webhook},
+    notifications::{Dingtalk, Telegram, Webhook},
     random_hex,
     runtime::Runtime,
     store::DataDirectory,
@@ -104,6 +104,7 @@ pub struct AccountManager {
     pub notifications: broadcast::Sender<Notification>,
     pub(crate) telegram: Arc<Telegram>,
     pub(crate) webhook: Arc<Webhook>,
+    pub(crate) dingtalk: Arc<Dingtalk>,
     pub(crate) network: Arc<crate::twitch::shared::SharedNetwork>,
     entries: RwLock<BTreeMap<String, Entry>>,
     failures: RwLock<std::collections::HashSet<String>>,
@@ -136,11 +137,13 @@ impl AccountManager {
         let connection = Connection::load(&data.path, &settings)?;
         let telegram = Arc::new(Telegram::open(&data.path)?);
         let webhook = Arc::new(Webhook::open(&data.path)?);
+        let dingtalk = Arc::new(Dingtalk::open(&data.path)?);
         let (primary, commands) = Application::with_account_settings(
             data.clone(),
             PRIMARY.into(),
             telegram.clone(),
             webhook.clone(),
+            dingtalk.clone(),
             Some(&connection),
             settings,
         )?;
@@ -172,6 +175,7 @@ impl AccountManager {
                     account.id.clone(),
                     telegram.clone(),
                     webhook.clone(),
+                    dingtalk.clone(),
                     Some(&connection),
                 )
             })();
@@ -208,6 +212,7 @@ impl AccountManager {
             notifications: broadcast::channel(64).0,
             telegram,
             webhook,
+            dingtalk,
             entries: RwLock::new(entries),
             failures: RwLock::new(failures),
             registry: Mutex::new(registry),
